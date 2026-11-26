@@ -1,0 +1,21 @@
+schema_version = "1.0.0"
+
+id = "grfs_importer"
+version = "0.4.0"
+name = "Ghost Recon Future Soldier Importer"
+tagline = "Import GRFS meshes, textures, rigs, animations and levels"
+maintainer = "GRFS-Blender Contributors"
+type = "add-on"
+
+blender_version_min = "5.2.0"
+
+license = [
+  "SPDX:GPL-3.0-or-later",
+]
+
+tags = [
+  "Import-Export",
+]
+
+[permissions]
+files = "Read the game archives and write a catalogue cache"
