@@ -118,7 +118,7 @@ def read_table(deps: list, p: bytes) -> list:
         raise ValueError("undecoded column type")
     stride = sum(_COL_SIZE[t] for _n, t in cols)
     n_curve = sum(1 for _n, t in cols if t == 7)
-    body = len(p) - o - 4
+    body = len(p) - o
     if stride == 0 or body % stride:
         raise ValueError("rows do not fill the table")
     rows = []

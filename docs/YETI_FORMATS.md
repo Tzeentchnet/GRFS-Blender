@@ -347,13 +347,9 @@ address `value × 8 + data_base`:
 The record ends at `4 + size`, and the next one starts at the next multiple of
 8. This holds for all 683,539 stored records.
 
-> **`size` counts the `n_deps` word.** Earlier versions of these notes left
-> that out, which made every payload 4 bytes too long. The extra bytes are
-> alignment padding or the start of the next record. `YetiBig.read_split`
-> still returns them: drop the last 4 bytes of what it returns to get the
-> payload described here. `banks.read_table` and `mesh.parse_buffers` allow for
-> them; the other parsers do not look that far
-> ([FORMATS.md](FORMATS.md#code-map)).
+> **`size` counts the `n_deps` word.** Earlier versions of these notes, and of
+> the importer, left that out, which made every payload 4 bytes too long. The
+> extra bytes were alignment padding or the start of the next record.
 
 The dependency list is the reliable way to follow links between assets. In
 every type that was sampled, its keys resolve to index entries (or are
@@ -361,8 +357,7 @@ every type that was sampled, its keys resolve to index entries (or are
 descriptor at *k*, its first pixel chunk at *k* + 1), but this is not a rule;
 always follow the dependencies.
 
-`YetiBig.read_split(key)` returns `(deps, payload)`, with the 4 extra bytes
-described above.
+`YetiBig.read_split(key)` returns `(deps, payload)`.
 
 ### 5.4 Group entries
 
@@ -1291,8 +1286,7 @@ The payload size is exactly `VB + 32 × vertices + 2 × indices + 12` in 13,913
 of 13,931 entries, groups included. The other 18 (for example `AE101FBC`) have
 extra data. For them the importer first tries the vertex buffer that would end
 at the trailer, then scans for a start whose indices all fall below the vertex
-count. (Its code says 16 rather than 12 because of the 4 extra bytes that
-`read_split` returns, §5.3.)
+count.
 
 **Submeshes** are consecutive ranges of both the vertex and the index buffer,
 in block order. Their counts add up to the header totals.

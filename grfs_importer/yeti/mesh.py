@@ -135,6 +135,9 @@ class Buffers:
         return self.vertices[:, 20:24].copy()
 
 
+TRAILER = 12  # bytes after the index buffer
+
+
 def parse_buffers(key: int, p: bytes) -> Buffers:
     ver, four, stride = struct.unpack_from("<IIB", p, 0)
     if ver != 3 or stride != 32:
@@ -152,7 +155,7 @@ def parse_buffers(key: int, p: bytes) -> Buffers:
     # and type 27 flag bit 0 says which (exact), so the caller sets ``skinned``.
     skinned = False
     vb = x + 15 + 6 * ns
-    expect = vb + 32 * vc + 2 * ic + 16
+    expect = vb + 32 * vc + 2 * ic + TRAILER
     if expect != len(p):
         vb = _scan_vb(p, vc, ic)
         if vb is None:
@@ -163,9 +166,9 @@ def parse_buffers(key: int, p: bytes) -> Buffers:
 
 
 def _scan_vb(p, vc, ic):
-    """Fallback for the few buffers with extra data: the IB ends 16 bytes before
-    the end, so try that first, then scan for a VB start whose IB is in range."""
-    vb = len(p) - 16 - 2 * ic - 32 * vc
+    """Fallback for the few buffers with extra data: the IB ends TRAILER bytes
+    before the end, so try that first, then scan for a VB start whose IB is in range."""
+    vb = len(p) - TRAILER - 2 * ic - 32 * vc
     for cand in [vb] + list(range(0x4F, len(p) - 32 * vc - 2 * ic)):
         if cand < 0:
             continue

@@ -33,9 +33,6 @@ Where the game files are, title updates and DLC: [GAME_DATA.md](GAME_DATA.md).
 ## Next
 
 ### Archive
-- Fix the payload length in `YetiBig.read_split`: it returns 4 bytes too many.
-  `banks.read_table` and `mesh.parse_buffers` rely on them and must change in the
-  same commit ([FORMATS.md](FORMATS.md#code-map)).
 - Read `tu2.big` and `tu3.big` (ASSET_FORMATS.md §2.4). The layout is known; it
   needs a second kind of part without a page table, and entries that override the
   disc's. The gain is small: three moved objects and one new collision hull.

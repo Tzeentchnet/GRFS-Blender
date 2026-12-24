@@ -38,6 +38,10 @@ def run(key, **kw):
         fails.append(key)
 
 
+print("== record size")
+from grfs_importer import archive, preferences  # noqa: E402
+_deps, payload = archive.get(preferences.game_path()).read_split(0x68122E0B)
+assert payload[-12:] == b"\x01" + bytes(11), "type 115 payload does not end on its trailer: %s" % payload[-16:].hex()
 print("== textures")
 for k in ("0933A0A4", "F121E3AE", "743115A7", "A9269414", "0031746E", "A82068D8"):
     run(k)

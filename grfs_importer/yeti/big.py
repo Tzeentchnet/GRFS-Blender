@@ -22,7 +22,8 @@ The concatenated decompressed pages form a "YBIG" stream (little-endian)::
         entry[n_entries]: u32 value, u32 key, u8 type, u8 is_group
     file data, addressed in a global space shared by all parts:
         global = value * 8 + data_base
-        u32 size, u32 n_deps, u32 deps[n_deps], type data  (size includes deps)
+        u32 size, u32 n_deps, u32 deps[n_deps], type data
+        (size counts everything after itself: n_deps, deps and data)
 
 Entries flagged ``is_group`` are assets stored more than once (once per level
 that loads them).  value = (count << 27) | first selects ``count`` values from
@@ -233,11 +234,13 @@ class YetiBig:
     # Records.  A file entry's value, and every value in the group list, is
     # an offset / 8 into the global data space.  At that offset:
     #     u32 size, u32 n_deps, u32 deps[n_deps], type-specific data
-    # where ``size`` counts the dependency keys too.
+    # where ``size`` counts every byte after itself, the n_deps word included.
     def _record_at(self, value: int):
+        """(start, size, n_deps): where the dependency keys start, and the bytes
+        from there to the end of the record (keys and payload)."""
         glob = value * 8 + self.data_base
         size, n_deps = struct.unpack("<II", self.read_global(glob, 8))
-        return glob + 8, size, n_deps
+        return glob + 8, max(0, size - 4), n_deps
 
     def _group_list(self):
         """Values of the group list (key 0x1000, type 3): ``u32 n, u8 3, u32 value[n]``."""
@@ -274,7 +277,7 @@ class YetiBig:
         return self._record_at(e.value)
 
     def read(self, e) -> bytes:
-        """Raw record bytes (dependency keys included)."""
+        """Dependency keys and payload, without the size and n_deps words."""
         start, size, _nd = self.file_header(e)
         return self.read_global(start, size)
 
@@ -287,6 +290,7 @@ class YetiBig:
         return list(deps), data[4 * nd:]
 
     def size_of(self, e) -> int:
+        """Bytes of the dependency keys and payload."""
         return self.file_header(e)[1]
 
     def get(self, key: int):
