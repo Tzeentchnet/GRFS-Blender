@@ -1,4 +1,9 @@
-"""3D viewport sidebar browser (N panel → GRFS)."""
+"""3D viewport sidebar browser (N panel → GRFS).
+
+The list (category, rows, selection) lives on the window manager, which Blender
+does not save: up to 20,000 rows would otherwise go into every .blend file and
+undo step.  The import options live on the scene and are saved with it.
+"""
 from __future__ import annotations
 
 import bpy
@@ -22,9 +27,15 @@ def _category_items(_self, _context):
     return _enum_items
 
 
-def _refill(self, context):
-    context.scene.grfs_browser.index = 0
-    _refill_scene(context.scene)
+def _refill(self, _context):
+    self.index = 0
+    _fill_list(self)
+
+
+def selected_key(context) -> str:
+    """Hex key of the selected row, or ''."""
+    ls = context.window_manager.grfs_list
+    return ls.items[ls.index].key if 0 <= ls.index < len(ls.items) else ""
 
 
 def armature_hashes(arm) -> set:
@@ -49,7 +60,7 @@ def fitting_sets(arm) -> set:
     return hit
 
 
-def fill_browser(scene, catalogue):
+def fill_browser(catalogue):
     rows = catalogue["rows"]
     _rows[:] = rows
     _bone_sets[:] = catalogue.get("bone_sets", [])
@@ -58,12 +69,10 @@ def fill_browser(scene, catalogue):
     for r in rows:
         counts[r[0]] = counts.get(r[0], 0) + 1
     _enum_items[:] = [(c, "%s (%d)" % (n, counts.get(c, 0)), d) for c, n, d in CATEGORIES]
-    for sc in bpy.data.scenes:
-        _refill_scene(sc)
+    _fill_list(bpy.context.window_manager.grfs_list)
 
 
-def _refill_scene(scene):
-    s = scene.grfs_browser
+def _fill_list(s):
     cat = s.category
     s.items.clear()
     for row in _rows:
@@ -73,6 +82,18 @@ def _refill_scene(scene):
             it.label = row[2]
             it.bone_set = row[4] if len(row) > 4 else -1
     s.index = min(s.index, max(0, len(s.items) - 1))
+
+
+def drop_saved_lists():
+    """Remove the list that versions up to 0.4.0 saved in the file's scenes."""
+    for sc in bpy.data.scenes:
+        if sc.library is not None:
+            continue
+        props = sc.bl_system_properties_get()
+        old = props.get("grfs_browser") if props else None
+        for name in ("items", "index", "category"):
+            if old is not None and name in old:
+                del old[name]
 
 
 def restore_last_scan(*_args):
@@ -88,11 +109,9 @@ def restore_last_scan(*_args):
             cat = None
         if cat is None:
             return None
-        fill_browser(None, cat)
-    else:
-        for sc in bpy.data.scenes:
-            if len(sc.grfs_browser.items) == 0:
-                _refill_scene(sc)
+        fill_browser(cat)
+    elif len(bpy.context.window_manager.grfs_list.items) == 0:
+        _fill_list(bpy.context.window_manager.grfs_list)
     return None  # one-shot timer
 
 
@@ -115,10 +134,15 @@ class GRFS_UL_worlds(bpy.types.UIList):
         row.label(text="%s  (%d objects)" % (item.name, item.objects), translate=False)
 
 
-class GRFSBrowserSettings(bpy.types.PropertyGroup):
+class GRFSBrowserList(bpy.types.PropertyGroup):
+    """What the browser shows (on the window manager, not saved)."""
     category: EnumProperty(name="Category", items=_category_items, update=_refill)
     items: CollectionProperty(type=GRFSBrowserItem)
     index: IntProperty()
+
+
+class GRFSBrowserSettings(bpy.types.PropertyGroup):
+    """Import options (on the scene, saved with the file)."""
     load_textures: BoolProperty(name="Textures", default=True)
     with_armature: BoolProperty(name="Armature", default=True)
     lods: BoolProperty(name="Lower LODs", default=False,
@@ -157,7 +181,7 @@ class GRFS_UL_assets(bpy.types.UIList):
         fits = own = None
         s = context.scene.grfs_browser
         arm = context.active_object
-        if s.category == "ANIM" and arm is not None and arm.type == "ARMATURE":
+        if data.category == "ANIM" and arm is not None and arm.type == "ARMATURE":
             if s.fit_armature:
                 fits = fitting_sets(arm)
             if s.own_clips:
@@ -179,6 +203,7 @@ class GRFS_PT_browser(bpy.types.Panel):
 
     def draw(self, context):
         s = context.scene.grfs_browser
+        ls = context.window_manager.grfs_list
         col = self.layout.column()
         row = col.row(align=True)
         row.operator("grfs.scan", icon="FILE_REFRESH")
@@ -186,13 +211,13 @@ class GRFS_PT_browser(bpy.types.Panel):
         if not _rows:
             col.label(text="Set the game folder in Preferences, then Scan.")
             return
-        col.prop(s, "category", text="")
-        col.template_list("GRFS_UL_assets", "", s, "items", s, "index", rows=12)
+        col.prop(ls, "category", text="")
+        col.template_list("GRFS_UL_assets", "", ls, "items", ls, "index", rows=12)
         box = col.box()
         box.prop(s, "load_textures")
-        if s.category in ("CHARACTER", "SKINNED", "STATIC", "WEAPON"):
+        if ls.category in ("CHARACTER", "SKINNED", "STATIC", "WEAPON"):
             box.prop(s, "lods")
-        if s.category in ("CHARACTER", "SKINNED", "WEAPON"):
+        if ls.category in ("CHARACTER", "SKINNED", "WEAPON"):
             box.prop(s, "with_armature")
             row = box.row()
             row.active = s.with_armature
@@ -203,10 +228,10 @@ class GRFS_PT_browser(bpy.types.Panel):
             sub = box.row()
             sub.active = s.with_armature and s.animations
             sub.prop(s, "rest_pose")
-        if s.category == "LEVEL":
+        if ls.category == "LEVEL":
             box.prop(s, "baked_colours")
             box.prop(s, "collision")
-            sel = s.items[s.index].key if 0 <= s.index < len(s.items) else ""
+            sel = selected_key(context)
             row = box.row(align=True)
             row.operator("grfs.list_worlds", icon="OUTLINER_COLLECTION")
             if s.worlds_level == sel and len(s.worlds):
@@ -214,7 +239,7 @@ class GRFS_PT_browser(bpy.types.Panel):
                 box.template_list("GRFS_UL_worlds", "", s, "worlds", s, "worlds_index", rows=6)
             else:
                 box.label(text="All worlds are imported unless listed and unticked.")
-        if s.category == "ANIM":
+        if ls.category == "ANIM":
             row = box.row()
             row.prop(s, "in_place")
             row.prop(s, "root_motion")
@@ -230,4 +255,5 @@ class GRFS_PT_browser(bpy.types.Panel):
         col.operator("grfs.import_selected", icon="IMPORT")
 
 
-CLASSES = (GRFSBrowserItem, GRFSWorldItem, GRFS_UL_worlds, GRFSBrowserSettings, GRFS_UL_assets, GRFS_PT_browser)
+CLASSES = (GRFSBrowserItem, GRFSWorldItem, GRFS_UL_worlds, GRFSBrowserList, GRFSBrowserSettings, GRFS_UL_assets,
+           GRFS_PT_browser)

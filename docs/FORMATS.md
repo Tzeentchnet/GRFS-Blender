@@ -102,7 +102,10 @@ Type any of these in the browser's search box.
   Map Range nodes; constants are folded. `MaterialColor_*` nodes take the
   material's own values from the end of its type 30 payload.
 - Texture nodes take the texture of their stage (material dependency 1 +
-  stage), on the UV map their `UVSource` names (`UV0`–`UV2`).
+  stage), on the UV map their `UVSource` names (`UV0`–`UV2`). When the graph
+  scales or offsets the UV, a `flip V` node goes before the arithmetic and
+  another after it: the shader's numbers are for the game's UVs (V down), and
+  the UV maps have V up.
 - Engine-only inputs become constants: ambient and SH lighting 1, cube-map
   reflections 0, thermal and magnetic vision 0, time 0. UV scrolling and
   distortion pass the UV through. CustomCode HLSL passes its `Input1`
@@ -112,6 +115,9 @@ Type any of these in the browser's search box.
 - The graph's comment, node list and HLSL are written to a text block
   `shader_<key>`. The material gets `grfs_shader`, `grfs_graph` (outputs
   wired) and `grfs_untranslated` (node types passed through).
+
+A material first made with **Textures** off is filled in, in place, the next
+time it is imported with textures on.
 
 6,663 of 6,985 materials build this way. The rest have only constants or
 engine terms in their colour slots; for them `yeti/material.py` applies the
@@ -143,7 +149,9 @@ has not been checked against Blender's.
 - The armature's rest pose is the skin's bind pose. Each edit bone's matrix is
   set to the bind matrix, and its length is the distance to its nearest child.
 - Each skin bone gets one vertex group. Weights go through the type 27 batch
-  palette.
+  palette. A batch whose palette has one bone is bound fully to it: 619 of 622
+  such batches store exactly that, and the other three (`18101919`, `A5014CF5`,
+  `610245F8`) hold other data in the weight bytes.
 - The mesh is parented to the armature and gets an Armature modifier.
 
 **Characters' own clips.** With **Animations** on (the default), importing a
@@ -192,6 +200,8 @@ or through type 49. So typing a bank key in the search box lists that bank. It
 also keeps the sorted bone hashes of each clip as one of 226 shared sets.
 **Only clips for the active armature** keeps the clips for which the armature
 has at least half of the bones (by `grfs_hash` or the CRC-32 of the bone name).
+The list itself is kept on the window manager, so it is not saved in `.blend`
+files; the import options are kept on the scene and are.
 
 **Levels.**
 - Each world becomes a collection. Each placed object becomes a linked
@@ -244,5 +254,5 @@ alpha flag (`3F200ED8`), the screen-space effect (`A926EB21`), catalogue names
 and the browser restore after a new file:
 
 ```
-/Applications/Blender.app/Contents/MacOS/Blender -b --factory-startup -P tests/blender_smoke.py
+/Applications/Blender.app/Contents/MacOS/Blender -b --factory-startup --python-exit-code 1 -P tests/blender_smoke.py
 ```

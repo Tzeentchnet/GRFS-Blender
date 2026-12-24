@@ -40,6 +40,12 @@ def image_from_texture(big, key: int, cache: dict | None = None):
     return img
 
 
+def _is_bare(mat) -> bool:
+    """True for a material made with textures off and not edited since: it has
+    no ``grfs_flags`` and only the default nodes."""
+    return "grfs_flags" not in mat and mat.node_tree is not None and len(mat.node_tree.nodes) <= 2
+
+
 def material(big, mat_key: int, load_textures=True, cache: dict | None = None):
     """Principled BSDF material for a type 30 entry.
 
@@ -54,17 +60,22 @@ def material(big, mat_key: int, load_textures=True, cache: dict | None = None):
     alpha flag is set and there is no texture alpha; vertex RGB tints the base
     colour when the comment says so.  Screen-space effects (see yeti.material)
     are made fully transparent.
+
+    An existing material for the key is reused.  One that was made with
+    ``load_textures`` off is filled in when textures are asked for, so objects
+    that already use it get them too.
     """
     if cache is not None and mat_key in cache:
         return cache[mat_key]
     mat = _find(bpy.data.materials, mat_key)
-    if mat is not None:
+    if mat is not None and not (load_textures and _is_bare(mat)):
         if cache is not None:
             cache[mat_key] = mat
         return mat
-    mat = bpy.data.materials.new("mat_%08X" % mat_key)
-    mat[KEY_PROP] = "%08X" % mat_key
-    mat.use_nodes = True
+    if mat is None:
+        mat = bpy.data.materials.new("mat_%08X" % mat_key)
+        mat[KEY_PROP] = "%08X" % mat_key
+        mat.use_nodes = True
     if cache is not None:
         cache[mat_key] = mat
     if not load_textures:

@@ -20,6 +20,7 @@ if bpy is not None:
 
     @bpy.app.handlers.persistent
     def _on_load(*_args):
+        ui.drop_saved_lists()
         ui.restore_last_scan()
 
     def _menu_import(self, context):
@@ -32,6 +33,7 @@ def register():
     for c in _CLASSES:
         bpy.utils.register_class(c)
     bpy.types.Scene.grfs_browser = PointerProperty(type=ui.GRFSBrowserSettings)
+    bpy.types.WindowManager.grfs_list = PointerProperty(type=ui.GRFSBrowserList)
     bpy.types.TOPBAR_MT_file_import.append(_menu_import)
     # the last scan's catalogue is cached on disk: show it again after a restart or a file load
     bpy.app.handlers.load_post.append(_on_load)
@@ -48,6 +50,7 @@ def unregister():
     if bpy.app.timers.is_registered(ui.restore_last_scan):
         bpy.app.timers.unregister(ui.restore_last_scan)
     bpy.types.TOPBAR_MT_file_import.remove(_menu_import)
+    del bpy.types.WindowManager.grfs_list
     del bpy.types.Scene.grfs_browser
     for c in reversed(_CLASSES):
         bpy.utils.unregister_class(c)

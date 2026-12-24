@@ -137,10 +137,14 @@ m = mesh.load(big, 0xA503C11F)
 print(m.buffers.positions().shape, len(m.skin))
 ```
 
+## License
+
+GPL-3.0-or-later; see [LICENSE](LICENSE).
+
 ## Testing
 
 ```
-/Applications/Blender.app/Contents/MacOS/Blender -b --factory-startup -P tests/blender_smoke.py
+/Applications/Blender.app/Contents/MacOS/Blender -b --factory-startup --python-exit-code 1 -P tests/blender_smoke.py
 ```
 
 The test needs the game data, found at the default path or through

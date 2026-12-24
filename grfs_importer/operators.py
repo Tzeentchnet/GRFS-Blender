@@ -6,6 +6,7 @@ from bpy.props import BoolProperty, IntProperty, StringProperty
 
 from . import archive
 from .preferences import game_path
+from .ui import selected_key
 
 
 def _big(op, context):
@@ -34,29 +35,6 @@ def _progress(context):
 def _parse_key(text: str) -> int:
     t = text.strip().lower().removeprefix("0x")
     return int(t, 16)
-
-
-_geo_to_visual: dict = {}
-
-
-def _visual_for(big, key: int, typ: int):
-    """Reverse lookup type 27/115 -> type 25 (built once per session, ~2 s)."""
-    if not _geo_to_visual:
-        for e in big.by_type.get(25, []):
-            try:
-                deps, _p = big.read_split(e)
-            except Exception:
-                continue
-            if not deps:
-                continue
-            _geo_to_visual.setdefault(deps[0], e.key)
-            try:
-                gdeps, _gp = big.read_split(deps[0])
-                if gdeps:
-                    _geo_to_visual.setdefault(gdeps[0], e.key)
-            except Exception:
-                pass
-    return _geo_to_visual.get(key)
 
 
 class _ImportOptions:
@@ -123,7 +101,8 @@ def import_key(op, context, big, key: int, opts) -> set:
         op.report({"ERROR"}, "Key %08X is not in the archive index" % key)
         return {"CANCELLED"}
     if typ in (27, 115):  # geometry header / buffers: import the visual that uses them
-        vis = _visual_for(big, key, typ)
+        from .yeti import links as LK
+        vis = LK.geometry_users(big).get(key)
         if vis is None:
             op.report({"ERROR"}, "No type 25 visual uses %08X (type %d)" % (key, typ))
             return {"CANCELLED"}
@@ -251,7 +230,7 @@ class GRFS_OT_scan(bpy.types.Operator):
         finally:
             end()
         from .ui import fill_browser
-        fill_browser(context.scene, cat)
+        fill_browser(cat)
         self.report({"INFO"}, "%d assets listed (%s)" % (len(cat["rows"]), big.build))
         return {"FINISHED"}
 
@@ -262,7 +241,11 @@ class GRFS_OT_import_selected(bpy.types.Operator, _ImportOptions):
     bl_label = "Import"
     bl_options = {"REGISTER", "UNDO"}
 
+    # kept so that Adjust Last Operation repeats this asset, whatever is selected by then
+    key: StringProperty(options={"HIDDEN", "SKIP_SAVE"})
+
     def invoke(self, context, event):
+        self.key = selected_key(context)
         s = context.scene.grfs_browser
         for p in ("load_textures", "with_armature", "lods", "animations", "clip_limit", "rest_pose", "baked_colours",
                   "collision", "root_motion", "in_place"):
@@ -270,15 +253,14 @@ class GRFS_OT_import_selected(bpy.types.Operator, _ImportOptions):
         return self.execute(context)
 
     def execute(self, context):
-        s = context.scene.grfs_browser
-        items = s.items
-        if not (0 <= s.index < len(items)):
+        key = self.key or selected_key(context)
+        if not key:
             self.report({"ERROR"}, "Nothing selected")
             return {"CANCELLED"}
         big = _big(self, context)
         if big is None:
             return {"CANCELLED"}
-        return import_key(self, context, big, int(items[s.index].key, 16), self)
+        return import_key(self, context, big, int(key, 16), self)
 
 
 class GRFS_OT_list_worlds(bpy.types.Operator):
@@ -289,12 +271,13 @@ class GRFS_OT_list_worlds(bpy.types.Operator):
     def execute(self, context):
         from .yeti import level as L
         s = context.scene.grfs_browser
-        if not (0 <= s.index < len(s.items)):
+        selected = selected_key(context)
+        if not selected:
             return {"CANCELLED"}
         big = _big(self, context)
         if big is None:
             return {"CANCELLED"}
-        key = int(s.items[s.index].key, 16)
+        key = int(selected, 16)
         if big.type_of(key) != 54:
             self.report({"ERROR"}, "Select a level first")
             return {"CANCELLED"}

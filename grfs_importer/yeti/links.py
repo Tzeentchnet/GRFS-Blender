@@ -68,6 +68,31 @@ def object_index(big) -> dict:
     return _memo(big, "objects", build)
 
 
+def geometry_users(big) -> dict:
+    """{type 27 geometry or type 115 buffer key: visual key}, over every part
+    and level of detail.  A shared geometry goes to a visual that has it as
+    its first part, if there is one."""
+    def build():
+        first, rest = {}, {}
+        for e in big.by_type.get(25, []):
+            try:
+                geos = [k for k in deps_of(big, e) if k != NULL and big.type_of(k) == 27]
+            except Exception:
+                continue
+            for i, g in enumerate(geos):
+                (rest if i else first).setdefault(g, e.key)
+        users = {**rest, **first}
+        for g, vis in list(users.items()):
+            try:
+                buf = deps_of(big, g)
+            except Exception:
+                continue
+            if buf:
+                users.setdefault(buf[0], vis)
+        return users
+    return _memo(big, "geometry", build)
+
+
 def _set_index(big) -> dict:
     """{type 13 key: [(set type, set key)]} for type 19 action sets and type 87 loaders."""
     def build():

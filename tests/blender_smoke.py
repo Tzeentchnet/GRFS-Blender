@@ -1,10 +1,14 @@
-"""Headless smoke test: blender -b --factory-startup -P tests/blender_smoke.py -- [out.blend]
+"""Headless smoke test:
+blender -b --factory-startup --python-exit-code 1 -P tests/blender_smoke.py -- [out.blend]
+
+Without --python-exit-code, Blender exits with 0 even when a check fails.
 
 Imports a sample of each asset kind from the user's own game data and checks
 the results.  Needs the game data at the default path (or GRFS_GAME).
 """
 import os
 import sys
+import tempfile
 
 import bpy
 
@@ -45,9 +49,22 @@ assert payload[-12:] == b"\x01" + bytes(11), "type 115 payload does not end on i
 print("== textures")
 for k in ("0933A0A4", "F121E3AE", "743115A7", "A9269414", "0031746E", "A82068D8"):
     run(k)
+print("== textures asked for after an import without them")
+run("68122E0C", load_textures=False)
+bare = bpy.data.objects["vis_68122E0C"].data.materials[0]
+assert not any(n.type == "TEX_IMAGE" for n in bare.node_tree.nodes)
+run("68122E0C")
+assert any(n.type == "TEX_IMAGE" for n in bare.node_tree.nodes), "material made without textures was not filled in"
 print("== static meshes")
 for k in ("68122E0B", "EF702EC6"):
     run(k)
+run("04308E91")  # geometry of a second part
+assert "vis_AD056FD1" in bpy.data.objects, "geometry of a second part not resolved to its visual"
+print("== one-bone skin")
+run("610245F8", load_textures=False)
+assert all(len(v.groups) == 1 and v.groups[0].weight == 1.0 for v in bpy.data.objects["vis_610245F8"].data.vertices), \
+    "one-bone skin not bound fully to its bone"
+bpy.data.objects.remove(bpy.data.objects["vis_610245F8_rig"])  # the checks below look for the character's
 print("== character + clip")
 run("A503C11F")
 arm = next(o for o in bpy.data.objects if o.type == "ARMATURE")
@@ -97,9 +114,10 @@ assert hull and len(hull.data.polygons) > 0 and "surface" in hull.data.attribute
 
 print("== world picker")
 s = ctx.scene.grfs_browser
-it = s.items.add()
+ls = ctx.window_manager.grfs_list
+it = ls.items.add()
 it.key = "016291F1"
-s.index = len(s.items) - 1
+ls.index = len(ls.items) - 1
 assert bpy.ops.grfs.list_worlds() == {"FINISHED"}
 for i, w in enumerate(s.worlds):
     w.use = i == 0
@@ -171,6 +189,16 @@ ghost = [m for m in bpy.data.materials if m.get("grfs_key") == "A503599F"][0]
 for s in ("Base Color", "Normal", "Roughness"):
     assert ghost.node_tree.nodes["Principled BSDF"].inputs[s].is_linked, "Ghost material: %s not linked" % s
 
+from grfs_importer.importers import materials as MAT, shadergraph as SG  # noqa: E402
+m = MAT.material(archive.get(preferences.game_path()), 0x681228DF)  # UV1 x (0.3, 0.6)
+scaled = [n for n in m.node_tree.nodes if n.type == "TEX_IMAGE" and n.inputs["Vector"].is_linked
+          and n.inputs["Vector"].links[0].from_node.type != "UVMAP"]
+assert scaled, "681228DF: no scaled UV"
+for n in scaled:  # UV map -> flip V -> arithmetic -> flip V -> texture
+    last = n.inputs["Vector"].links[0].from_node
+    assert last.label == "flip V" and last.inputs[0].links[0].from_node.inputs[0].links[0].from_node.label == "flip V"
+assert SG.Builder.math(None, "MULTIPLY", 11.0, 1.0, clamp=True) == 1.0, "constant not clamped"
+
 print("== catalogue names")
 labels = {r[1]: r[2] for r in ui._rows if r[0] != "WEAPON"}  # weapon visuals are also listed by kind
 n_rows = len(ui._rows)
@@ -190,7 +218,16 @@ if out:
 print("== browser restored after a restart")
 ui._rows.clear()  # as after a restart
 bpy.ops.wm.read_homefile(use_empty=True)  # load_post refills from the last scan
-assert len(ui._rows) == n_rows and len(bpy.context.scene.grfs_browser.items) > 0, "last scan not restored"
+ls = bpy.context.window_manager.grfs_list
+assert len(ui._rows) == n_rows and len(ls.items) > 0, "last scan not restored"
 print("  %d rows restored" % len(ui._rows))
+ls.category = "TEXTURE"
+assert len(ls.items) > 20000
+with tempfile.TemporaryDirectory() as tmp:
+    path = os.path.join(tmp, "list.blend")
+    bpy.ops.wm.save_as_mainfile(filepath=path, compress=False)
+    kb = os.path.getsize(path) // 1024
+print("  empty file with %d rows listed: %d KB" % (len(ls.items), kb))
+assert kb < 3000, "the browser list was saved in the file"
 print("FAILURES:", fails)
 sys.exit(1 if fails else 0)

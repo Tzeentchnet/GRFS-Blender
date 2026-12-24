@@ -14,6 +14,10 @@ the special-vision branches fold away:
 
 Values are carried as V(rgb, a): each part is a Blender output socket or a
 Python constant, so constant arithmetic is folded before any node is made.
+
+The graph's UV arithmetic expects the game's UVs (V down), but the mesh's UV maps
+have V up.  A UV map that goes straight to a texture is linked as it is; one that
+goes through arithmetic has V flipped before it, and flipped back at the texture.
 """
 from __future__ import annotations
 
@@ -89,6 +93,7 @@ class Builder:
         self.created = []
         self.images = {}  # stage -> image node (for unused-texture pass)
         self.uv_nodes = {}
+        self.flipped = {}  # socket pointer -> the same UV with V flipped
         self.attr = None
         self.unknown = set()
         out = self.sg.output.pos
@@ -109,7 +114,20 @@ class Builder:
         return n
 
     def link(self, src, dst):
+        if src.node.type == "UVMAP":  # into arithmetic: the game's V down
+            src = self.flip_v(src)
         self.nt.links.new(src, dst)
+
+    def flip_v(self, src):
+        """(u, 1 - v) of a UV socket."""
+        key = src.as_pointer()
+        if key not in self.flipped:
+            n = self.new("ShaderNodeVectorMath", operation="MULTIPLY_ADD", label="flip V")
+            self.nt.links.new(src, n.inputs[0])
+            n.inputs[1].default_value = (1.0, -1.0, 1.0)
+            n.inputs[2].default_value = (0.0, 1.0, 0.0)
+            self.flipped[key] = n.outputs[0]
+        return self.flipped[key]
 
     def rgb_socket(self, rgb):
         if isinstance(rgb, tuple):
@@ -139,7 +157,8 @@ class Builder:
     # -- scalar / vector maths -------------------------------------------
     def math(self, op, a, b=None, clamp=False):
         if isinstance(a, float) and (b is None or isinstance(b, float)):
-            return _fold(op, a, b)
+            r = _fold(op, a, b)
+            return _saturate(r) if clamp else r
         n = self.new("ShaderNodeMath", operation=op, use_clamp=clamp)
         self.set_input(n.inputs[0], a)
         if b is not None:
@@ -244,7 +263,9 @@ class Builder:
             if x.kind == "scalar":
                 return V(a, a, "scalar")
             rgb = x.rgb
-            if not isinstance(rgb, tuple):
+            if isinstance(rgb, tuple):
+                rgb = tuple(_saturate(c) for c in rgb)
+            else:
                 m = self.new("ShaderNodeMix", data_type="RGBA", clamp_result=True)
                 m.inputs[0].default_value = 0.0
                 self.link(rgb, m.inputs[6])
@@ -397,7 +418,8 @@ class Builder:
         self.images.setdefault(n.stage, node)
         uv = self.arg(n, 0)
         if uv is not None and not isinstance(uv.rgb, (tuple, float)):
-            self.link(uv.rgb, node.inputs["Vector"])
+            vec = uv.rgb if uv.rgb.node.type == "UVMAP" else self.flip_v(uv.rgb)  # back to V up
+            self.nt.links.new(vec, node.inputs["Vector"])
         v = V(node.outputs["Color"], node.outputs["Alpha"])
         if non_colour:
             v.kind = "tnormal"
@@ -411,6 +433,10 @@ class Builder:
             self.link(x.rgb, nm.inputs["Color"])
             return V(nm.outputs["Normal"], 1.0, "normal")
         return None
+
+
+def _saturate(x: float) -> float:
+    return min(max(x, 0.0), 1.0)
 
 
 def _fold(op, a, b):

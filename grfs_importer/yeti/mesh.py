@@ -342,9 +342,11 @@ class MeshData:
             if not sel.any():
                 continue
             pal = np.asarray(b.palette or [0], np.int64)
+            if len(pal) == 1:  # one bone: 3 visuals (18101919, …) hold other data in the weight bytes
+                bones[sel], w[sel] = pal[0], (1.0, 0.0, 0.0, 0.0)
+                continue
             s = np.clip(slots[sel], 0, len(pal) - 1)
             bones[sel] = pal[s]
-        w[w == 0] = 0
         return bones, w
 
 
