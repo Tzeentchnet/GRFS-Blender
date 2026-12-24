@@ -5,7 +5,7 @@ props, textures, rigs, animations and levels from the user's own copy of Ghost
 Recon Future Soldier (Xbox 360). The source can be the recomp launcher's
 `Game/` folder or the disc image.
 
-Format reference: [`GhostReconFS/docs/ASSET_FORMATS.md`](../../GhostReconFS/docs/ASSET_FORMATS.md).
+Format reference: [ASSET_FORMATS.md](https://github.com/Tzeentchnet/GRFS-AppleSilicon/blob/main/docs/ASSET_FORMATS.md).
 How the code maps to it: [FORMATS.md](FORMATS.md).
 Byte-level reference: [YETI_FORMATS.md](YETI_FORMATS.md).
 Where the game files are, title updates and DLC: [GAME_DATA.md](GAME_DATA.md).

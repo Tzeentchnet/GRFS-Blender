@@ -118,10 +118,9 @@ See [docs/ROADMAP.md](docs/ROADMAP.md).
 | [docs/FORMATS.md](docs/FORMATS.md) | Which module implements each format, and how the data becomes Blender objects |
 | [docs/ROADMAP.md](docs/ROADMAP.md) | What works and what is next |
 
-The evidence behind the formats is in `docs/ASSET_FORMATS.md` of the
-[GRFS-AppleSilicon](https://github.com/Tzeentchnet/GRFS-AppleSilicon)
-repository. Links to it in these documents expect that repository to be cloned
-next to this one, in a folder named `GhostReconFS`.
+The evidence behind the formats is in
+[ASSET_FORMATS.md](https://github.com/Tzeentchnet/GRFS-AppleSilicon/blob/main/docs/ASSET_FORMATS.md)
+of the GRFS-AppleSilicon repository.
 
 ## Using the parsers without Blender
 

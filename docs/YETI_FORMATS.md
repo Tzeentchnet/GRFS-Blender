@@ -8,7 +8,7 @@ the types link, and worked examples on real entries.
 
 How this fits with the other format notes:
 
-- [`GhostReconFS/docs/ASSET_FORMATS.md`](../../GhostReconFS/docs/ASSET_FORMATS.md)
+- [ASSET_FORMATS.md](https://github.com/Tzeentchnet/GRFS-AppleSilicon/blob/main/docs/ASSET_FORMATS.md)
   is the research record. It holds the evidence behind each claim (counts,
   statistics, rejected readings). New findings go there first.
 - [FORMATS.md](FORMATS.md) maps each format to the module that implements it
@@ -758,7 +758,7 @@ four-colour mode. Alpha block: `u8 a0, u8 a1`, then 48 bits of 3-bit indices
 If `a0 > a1` the palette is `a0, a1` and six interpolants
 `((8 − k)·a0 + (k − 1)·a1) / 7` for k = 2 … 7; otherwise `a0, a1`, four
 interpolants `((7 − k)·a0 + (k − 1)·a1) / 5` for k = 2 … 5, then 0 and 255.
-All DXT5 textures seen so far have opaque alpha.
+Most DXT5 textures use their alpha (283 of 300 random ones have texels below 255).
 
 **DXT3 (format 10).** 16 bytes: 8 bytes of explicit 4-bit alpha (texel *i* in
 byte *i* / 2, low nibble first; alpha8 = nibble × 17), then a colour block in
@@ -819,7 +819,7 @@ stage (§9.3).
 0x00  u8   1 (in every material)
 0x01  u8   flags
 0x02  u8   ?
-0x03  u8   0x80 (in every material)
+0x03  u8   0x80 (in all but 28 materials)
 ...
 0x0E  f32 × 4  a colour, often (1, 1, 1, 1)   (probable)
 ...
@@ -893,18 +893,19 @@ map is always found through its type 255 dependency.
 
 ### 9.3 Shader graph (type 38)
 
-**Status: layout confirmed; slot meanings probable.** 642 entries (224 files; 1,511
-distinct payloads once group copies are counted). The payload is the engine
+**Status: layout confirmed; slot meanings probable.** 642 entries (224 files, 418
+groups), all with different payloads. The payload is the engine
 shader editor's whole document: up to eight sub-graphs (one per LOD), every
-node with its links and parameters, and the editor's node positions. All
-1,511 payloads parse to the last byte with the layout below, and no link
-points outside its sub-graph. Module: `yeti/shader.py`; the Blender
+node with its links and parameters, and the editor's node positions. The nodes
+of all 642 parse, and no link points outside its sub-graph. 639 end exactly
+where the layout below says; in three old graphs (`AD00ABAE`, `AD008E73`,
+`A5011DCC`) the editor layout at the end does not fit. Module: `yeti/shader.py`; the Blender
 translation is `importers/shadergraph.py`.
 
 ```
-u32   flags                  low byte 10 (9 in 10 old graphs); high byte 0x10–0x50 in about 300
+u32   flags                  low byte 10 (9 in nine old graphs, 8 in three); high byte not 0 in 153
 u32   stage_texture[16]      per-stage fallback type 32 keys; 0xFFFFFFFF = none
-sub-graph × 8 (× 4 in 14 old graphs):
+sub-graph × 8 (× 4 in the 12 old graphs):
   f32   lod_distance         0, then 10, 30, 60 m (also 35, 37, 40, 45)
   u32   0x102                version
   u32   editor counter
@@ -925,8 +926,8 @@ editor layout:
 ```
 
 - **Sub-graphs.** Sub-graph 0 is the full shader. The others are LOD
-  replacements: 171 payloads have nodes in sub-graph 1, 163 in 2, 21 in 3,
-  18 in 4 and none in 5–7. An empty one is a lone MainOutput with nothing
+  replacements: 66 graphs have nodes in sub-graph 1, 59 in 2, 8 in 3,
+  5 in 4 and none in 5–7. An empty one is a lone MainOutput with nothing
   connected. Import sub-graph 0.
 - **Links.** `source` is the 1-based index of a node in the same sub-graph;
   0 means not connected. `output` picks an output of a multi-output node: it
@@ -935,14 +936,14 @@ editor layout:
 
   | Code | Uses | Meaning |
   | --- | --- | --- |
-  | 0 | 2,758 | whole value |
-  | 1 | 27,597 | whole value (the editor default) |
-  | 4 | 6,507 | `.r` / `.x` |
-  | 5 | 2,468 | `.g` / `.y` |
-  | 6 | 683 | `.b` / `.z` |
-  | 7 | 2,022 | `.a` / `.w` |
+  | 0 | 1,301 | whole value |
+  | 1 | 12,159 | whole value (the editor default) |
+  | 4 | 2,599 | `.r` / `.x` |
+  | 5 | 1,066 | `.g` / `.y` |
+  | 6 | 315 | `.b` / `.z` |
+  | 7 | 956 | `.a` / `.w` |
 
-  Evidence: in 17 graphs one Tex2D node feeds the diffuse slot with code 1
+  Evidence: in 12 graphs one Tex2D node feeds the diffuse slot with code 1
   and the alpha slot with code 7, and every link into the flags slot (15),
   which takes a scalar, is code 4. A whole value going into a scalar input
   is read as `.x`, as HLSL truncates. An unconnected input still stores a
@@ -969,16 +970,16 @@ null, shader]`). Checked against every material: Tex2D lands on a type 32
 key in 10,160 uses and on an empty stage in 117; TexBumpTangent lands on a
 type 255 entry in 1,308 and on a plain type 32 texture in 468. A stage past
 the material's list falls back to `stage_texture[stage]` of the graph header
-(79 of 89 non-null keys there are type 32; e.g. `78216208`). Anything else is
+(29 of the 39 non-null keys in all graph headers are type 32; e.g. `78216208`). Anything else is
 an engine texture: `BlurTex` stage 13 is the frame buffer (67 uses) and
 `DepthTexture` stage 7 the depth buffer (16). The earlier reading, "index
 into the type 32 list without type 255", gives the same texture whenever the
 type 255 entries come last, which most materials do.
 
 **UV sets.** `UVSource` and `VertexUVSource` hold a u32 UV set, 0–2: the
-mesh's `UV0`–`UV2`. They agree with the `_UVn` labels of the textures they
-feed in 1,532 of 1,576 cases (`_UV1` → 0: 1,365; `_UV2` → 1: 70; `_UV3` → 2:
-97). Where they disagree (e.g. graph `03218C2C`, "Diffuse_UV3" on set 0) the
+mesh's `UV0`–`UV2`. Where one feeds a texture node directly, it agrees with the
+texture's `_UVn` label in 665 of 677 cases (`_UV1` → 0: 592; `_UV2` → 1: 20;
+`_UV3` → 2: 53). Where they disagree (e.g. graph `03218C2C`, "Diffuse_UV3" on set 0) the
 graph is what was compiled; the importer follows the graph.
 
 **Material inputs.** `MaterialColor_Emissive`, `_Diffuse` and `_Specular`
@@ -991,93 +992,95 @@ Specular). Params (660 bytes): five floats (an editor preview value, RGBA,
 then 1), then five 128-byte strings: label and the names of R, G, B, A, which
 document what each component does ("VehicleColor"; "Parameters" with R:
 Specular, G: Gloss; "SpeedPanandDuDv" with SpeedU, SpeedV, DuDvIntensity).
-The values come from the material (type 30, below); the graph's preview
-differs from them in 1,123 of 2,940 Emissive uses. Example: material
+The values come from the material (type 30, §9.1), not from the graph's preview,
+which differs from them in 2,870 of 2,940 Emissive uses. Example: material
 `1E03A48B` (a vehicle) has VehicleColor = (0.39, 0.02, 0.02, 1), red; its
 graph `AD00A7F3` previews white.
 
-**MainOutput.** Node 1 of every sub-graph, with 25 inputs (24 or 23 in 12
+**MainOutput.** Node 1 of every sub-graph, with 25 inputs (24 or 23 in three
 old graphs) and no params. Meanings are probable, read from what feeds each
-slot across the 1,511 graphs:
+slot across the 642 graphs, all sub-graphs:
 
 | Slot | Uses | Usually fed by | Meaning | Blender |
 | --- | --- | --- | --- | --- |
-| 0 | 1,099 | `Normal`, `Tangent2Screen(TexBumpTangent)`, `Normalize3D` | Shading normal | Normal (through Normal Map) |
-| 1 | 426 | the same as slot 0 | Second normal (same value in most graphs) | — |
-| 2 | 1,841 | `Tex2D`, `ConstantColor`, `Blender` | Diffuse colour | Base Color |
-| 3 | 1,037 | `DiffuseMultiplier` with nothing connected | Engine diffuse-light scale | — |
-| 4 | 1,106 | `AmbientCube(normal)`, `PixelSH(normal)` | Ambient lighting | — |
-| 5 | 1,031 | `MUL` of a texture and `MaterialColor`, `SpecularCubeMap` | Emissive / added light (self-illumination, FX colour, cube-map reflection) | Emission Color |
-| 6 | 435 | `SpecularPowerMultiplier(Tex2D.g)` | Specular intensity (a mask channel) | Specular IOR Level |
-| 7 | 434 | `SpecularGlossMultiplier(ConstantVector 500)`, mask × parameter | Gloss: a Blinn-Phong exponent | Roughness = √(2 / (gloss + 2)) |
-| 8 | 35 | `LightCurve_Back`, `LightCurve_OverLap` | Lighting curve (back/wrap lighting) | — |
-| 11 | 1,031 | `ColorSelector(Tex2D.a)`, `Tex2D.a`, `MUL(… , VertexColor.a)` | Alpha | Alpha |
-| 12 | 66 | `PixelSH`, `ConstantColor` | Extra lighting term | — |
-| 14 | 192 | particle alpha products, `MaterialColor_Specular.r` | Unknown (particles, vehicles) | — |
-| 15 | 491 | `Force…`, `SinusFX…` (always `.r`) | Shader options and vertex animation (wind sway) | — |
-| 16 | 8 | `Blender`, `ColorSelectorSmooth` | Second alpha (FX) | — |
-| 18 | 16 | `ConstantColor`, "TransluscentColor" | Translucency colour | — |
-| 22 | 398 | `ConstantColor (0, 0, 0, 1)`, `ConstantVector` | Unknown colour | — |
-| 23 | 49 | mask channel × parameter ("Heat mask") | Heat for thermal vision | — |
+| 0 | 428 | `Normal`, `Tangent2Screen(TexBumpTangent)`, `Normalize3D` | Shading normal | Normal (through Normal Map) |
+| 1 | 160 | the same as slot 0 | Second normal (same value in most graphs) | — |
+| 2 | 755 | `Tex2D`, `ConstantColor`, `Blender` | Diffuse colour | Base Color |
+| 3 | 389 | `DiffuseMultiplier` with nothing connected | Engine diffuse-light scale | — |
+| 4 | 417 | `AmbientCube(normal)`, `PixelSH(normal)` | Ambient lighting | — |
+| 5 | 463 | `MUL` of a texture and `MaterialColor`, `SpecularCubeMap` | Emissive / added light (self-illumination, FX colour, cube-map reflection) | Emission Color |
+| 6 | 166 | `SpecularPowerMultiplier(Tex2D.g)` | Specular intensity (a mask channel) | Specular IOR Level |
+| 7 | 163 | `SpecularGlossMultiplier(ConstantVector 500)`, mask × parameter | Gloss: a Blinn-Phong exponent | Roughness = √(2 / (gloss + 2)) |
+| 8 | 26 | `LightCurve_Back`, `LightCurve_OverLap` | Lighting curve (back/wrap lighting) | — |
+| 11 | 463 | `ColorSelector(Tex2D.a)`, `Tex2D.a`, `MUL(… , VertexColor.a)` | Alpha | Alpha |
+| 12 | 33 | `PixelSH`, `ConstantColor` | Extra lighting term | — |
+| 14 | 106 | particle alpha products, `MaterialColor_Specular.r` | Unknown (particles, vehicles) | — |
+| 15 | 244 | `Force…`, `SinusFX…` (always `.r`) | Shader options and vertex animation (wind sway) | — |
+| 16 | 3 | `Blender`, `ColorSelectorSmooth` | Second alpha (FX) | — |
+| 18 | 13 | `ConstantColor`, "TransluscentColor" | Translucency colour | — |
+| 22 | 179 | `ConstantColor (0, 0, 0, 1)`, `ConstantVector` | Unknown colour | — |
+| 23 | 21 | mask channel × parameter ("Heat mask") | Heat for thermal vision | — |
 
 Slots 9, 10, 13, 17, 19–21 and 24 are never connected. Thermal and magnetic
 vision are branches inside the graph: `Blender(normal value, other value,
 IsMagneticView)` and `HeatSelector` pick the other look when the game mode is
 on, so treating both as 0 gives the normal look.
 
-**Node reference.** Counts are node instances over the 1,511 payloads, all
+**Node reference.** Counts are node instances over the 642 graphs, all
 sub-graphs. "In" is the number of inputs; params are the bytes after them.
 Blender column: what `importers/shadergraph.py` builds.
 
 | Node | Count | In | Params | Meaning | Blender |
 | --- | --- | --- | --- | --- | --- |
-| MainOutput | 12,032 | 25 | — | Shader outputs (above) | Principled BSDF |
-| MUL, ADD, SUB | 4,965, 1,346, 36 | 2 | — | a × b, a + b, a − b, per component | Vector Math / Math |
-| MUL2X | 192 | 2 | — | 2 · a · b | Vector Math ×2 |
-| Blender | 819 | 3 | — | lerp(a, b, factor) | Mix |
-| Combiner4D | 164 | 4 | — | float4(in1.x, in2.x, in3.x, in4.x) | Combine Color + alpha |
-| Clamp | 715 | 1 | — | saturate | Math clamp / Mix clamp |
-| Invert | 664 | 1 | — | 1 − x | Vector Math / Math |
-| Power | 426 | 1 | f32 exponent | xᵖ | Gamma / Math power |
-| Normalize3D | 421 | 1 | — | normalize | pass through |
-| Luminance | 54 | 1 | — | grey value | RGB to BW |
-| ConstantVector, ConstantUVWQ | 1,359, 52 | 0 | f32 × 4 | constant | folded |
-| ConstantColor | 1,355 | 0 | f32 × 5 | RGBA constant, then a fifth value (0 or 1) | folded |
-| ConstantMUL | 959 | 1 | f32 × 4 | x × constant | Vector Math |
-| ColorSelector | 325 | 1 | i32 lo, hi | 1 where lo ≤ x·255 ≤ hi, else 0: alpha test (e.g. 120–275) | Math compare |
-| ColorSelectorSmooth | 203 | 1 | i32 lo, hi, soft | the same with soft edges (probable) | Map Range (smoothstep) |
-| MaterialColor_Emissive / _Diffuse / _Specular | 1,112 / 319 / 91 | 0 | 660 | MaterialInput1 / 2 / 3 | constant from type 30 |
-| MaterialColor_EmissiveVTX / _DiffuseVTX | 40 / 9 | 0 | 660 | the same, vertex shader | constant |
-| Tex2D | 2,970 | 1 (UV) | 324 | texture sample | Image Texture |
-| TexBumpTangent, TexBump, OffsetBump | 381, 20, 19 | 1 | 324 / 328 | normal-map sample | Image Texture (Non-Color) |
-| Tangent2Screen | 432 | 1 | — | tangent-space normal → view space | Normal Map |
-| BlurTex, DepthTexture | 161, 21 | 1 | 324 | frame / depth buffer | not built |
-| UVSource, VertexUVSource | 2,087, 153 | 0 | u32 UV set | mesh UV | UV Map `UV0`–`UV2` |
-| UV_ConstantMUL | 462 | 1 | f32 × 4 | UV × (u, v): tiling | Vector Math |
-| UV_ADD, UV_MUL, UV_Blender, UV_Combiner4D | 294, 72, 46, 53 | 2–4 | — | UV arithmetic | as MUL etc. |
-| UVScroll, UVScrollSpeedFactor, VertexUVScroll | 236, 205, 176 | 1–2 | f32 × 4 (speeds) | UV scrolling over time | pass through |
-| UV_DUDV | 91 | 3 | f32 × 4 | UV distortion by a DuDv texture | pass through |
-| UVRotate, VertexUVBoxAnim | 13, 22 | 1–3 | 12 / 20 | UV rotation, flip-book | pass through |
-| RGB2UV, UV2RGB, VertexUVToPixelUV | 481, 387, 255 | 1 | — | type casts | pass through |
-| VertexColor | 448 | 0 | — | mesh vertex colour (`Col`) | Color Attribute |
-| Normal, VertexNormal, UntransformedNormal | 901, 15, 74 | 0 | — | interpolated normal | default normal |
-| Position, ViewPosition, WorldPosition | 294, 174, 32 | 0 | — | positions | 0 |
-| LinearFresnel, PowFresnel | 124, 61 | 1 | — / f32 exponent | facing ratio | Layer Weight |
-| DiffuseMultiplier, SpecularPowerMultiplier, SpecularGlossMultiplier | 1,236, 526, 392 | 1 | — | engine scales ("Graphic Watch" settings) | pass through, 1 if unconnected |
-| LODMUL, LODBlender | 125, 83 | 1–2 | — | LOD fades | first input |
-| AmbientCube, PixelSH, DustFXSH | 792, 295, 56 | 0–1 | — | ambient lighting | 1 |
-| SpecularCubeMap, DiffuseCube | 225, 18 | 3 | — | cube-map lighting | 0 |
-| IsMagneticView, HeatSelector | 170, 103 | 0 | — | vision modes | 0 |
-| ElapseTime, PulseWave, SawWave | 106, 140, 32 | 0–1 | — / f32 × 2 | time | constants |
-| SinusFX, SinusFX_UV2, … | 62, 53, … | 0–1 | f32 × 9 | vertex wind sway (slot 15) | — |
-| Force… (VisualPrepass, NoPrepass, PerVertexFog, UltraSimpleShader) | 173, 104, 88, 11 | 0 | — | render options (slot 15) | — |
-| LightCurve_Back, LightCurve_OverLap | 13, 24 | 0 | — / f32 × 4 | lighting curve (slot 8) | — |
-| Comment | 1,305 | 0 | u32 len, text | artist notes: stages, channels, material inputs | text block |
-| CustomCode, CustomCodeVtx | 613, 20 | 8 | u32 len, HLSL | HLSL with `Input1`…`Input8`, `Out1`, `Out2` | `Input1` passed through; source in the text block |
+| MainOutput | 5,088 | 25 | — | Shader outputs (above) | Principled BSDF |
+| MUL, ADD, SUB | 2,177, 583, 27 | 2 | — | a × b, a + b, a − b, per component | Vector Math / Math |
+| MUL2X | 89 | 2 | — | 2 · a · b | Vector Math ×2 |
+| Blender | 419 | 3 | — | lerp(a, b, factor) | Mix |
+| Combiner4D | 69 | 4 | — | float4(in1.x, in2.x, in3.x, in4.x) | Combine Color + alpha |
+| Clamp | 300 | 1 | — | saturate | Math clamp / Mix clamp |
+| Invert | 247 | 1 | — | 1 − x | Vector Math / Math |
+| Power | 200 | 1 | f32 exponent | xᵖ | Gamma / Math power |
+| Normalize3D | 203 | 1 | — | normalize | pass through |
+| Luminance | 18 | 1 | — | grey value | RGB to BW |
+| ConstantVector, ConstantUVWQ | 566, 22 | 0 | f32 × 4 | constant | folded |
+| ConstantColor | 695 | 0 | f32 × 5 | RGBA constant, then a fifth value (0 or 1) | folded |
+| ConstantMUL | 494 | 1 | f32 × 4 | x × constant | Vector Math |
+| ColorSelector | 118 | 1 | i32 lo, hi | 1 where lo ≤ x·255 ≤ hi, else 0: alpha test (e.g. 120–275) | Math compare |
+| ColorSelectorSmooth | 106 | 1 | i32 lo, hi, soft | the same with soft edges (probable) | Map Range (smoothstep) |
+| MaterialColor_Emissive / _Diffuse / _Specular | 439 / 131 / 34 | 0 | 660 | MaterialInput1 / 2 / 3 | constant from type 30 |
+| MaterialColor_EmissiveVTX / _DiffuseVTX | 12 / 1 | 0 | 660 | the same, vertex shader | constant |
+| Tex2D | 1,268 | 1 (UV) | 324 | texture sample | Image Texture |
+| TexBumpTangent, TexBump, OffsetBump | 201, 15, 14 | 1 | 324 / 328 | normal-map sample | Image Texture (Non-Color) |
+| Tangent2Screen | 198 | 1 | — | tangent-space normal → view space | Normal Map |
+| BlurTex, DepthTexture | 55, 13 | 1 | 324 | frame / depth buffer | not built |
+| UVSource, VertexUVSource | 879, 89 | 0 | u32 UV set | mesh UV | UV Map `UV0`–`UV2` |
+| UV_ConstantMUL | 236 | 1 | f32 × 4 | UV × (u, v): tiling | Vector Math |
+| UV_ADD, UV_MUL, UV_Blender, UV_Combiner4D | 104, 52, 22, 19 | 2–4 | — | UV arithmetic | as MUL etc. |
+| UVScroll, UVScrollSpeedFactor, VertexUVScroll | 107, 130, 103 | 1–2 | f32 × 4 (speeds) | UV scrolling over time | pass through |
+| UV_DUDV | 39 | 3 | f32 × 4 | UV distortion by a DuDv texture | pass through |
+| UVRotate, VertexUVBoxAnim | 8, 5 | 1–3 | 12 / 20 | UV rotation, flip-book | pass through |
+| RGB2UV, UV2RGB, VertexUVToPixelUV | 220, 195, 135 | 1 | — | type casts | pass through |
+| VertexColor | 224 | 0 | — | mesh vertex colour (`Col`) | Color Attribute |
+| Normal, VertexNormal, UntransformedNormal | 355, 8, 33 | 0 | — | interpolated normal | default normal |
+| Position, ViewPosition, WorldPosition | 111, 88, 20 | 0 | — | positions | 0 |
+| LinearFresnel, PowFresnel | 78, 33 | 1 | — / f32 exponent | facing ratio | Layer Weight |
+| DiffuseMultiplier, SpecularPowerMultiplier, SpecularGlossMultiplier | 488, 193, 137 | 1 | — | engine scales ("Graphic Watch" settings) | pass through, 1 if unconnected |
+| LODMUL, LODBlender | 45, 39 | 1–2 | — | LOD fades | first input |
+| AmbientCube, PixelSH, DustFXSH | 307, 111, 41 | 0–1 | — | ambient lighting | 1 |
+| SpecularCubeMap, DiffuseCube | 85, 13 | 3 | — | cube-map lighting | 0 |
+| IsMagneticView, HeatSelector | 86, 33 | 0 | — | vision modes | 0 |
+| ElapseTime, PulseWave, SawWave | 47, 39, 31 | 0–1 | — / f32 × 2 | time | constants |
+| SinusFX, SinusFX_UV2, … | 39, 31, … | 0–1 | f32 × 9 | vertex wind sway (slot 15) | — |
+| Force… (VisualPrepass, NoPrepass, PerVertexFog, UltraSimpleShader) | 63, 61, 49, 4 | 0 | — | render options (slot 15) | — |
+| LightCurve_Back, LightCurve_OverLap | 10, 18 | 0 | — / f32 × 4 | lighting curve (slot 8) | — |
+| Comment | 532 | 0 | u32 len, text | artist notes: stages, channels, material inputs | text block |
+| CustomCode, CustomCodeVtx | 228, 10 | 8 | u32 len, HLSL | HLSL with `Input1`…`Input8`, `Out1`, `Out2` | `Input1` passed through; source in the text block |
 
-The other 40 types (`RGB_Ramp`, `FlatChrome`, `VolumeAlpha`, `Vertex…`
-variants of the nodes above) occur fewer than 50 times each; their sizes are
-in `PARAM_SIZE` in `yeti/shader.py`.
+The other 45 types include `PixelViewToWorld` (113 uses, passed through),
+`Vertex_UV_ConstantMUL` (61, built like `UV_ConstantMUL`), `RGB_Ramp`,
+`FlatChrome`, `VolumeAlpha` and `Vertex…` variants of the nodes above. The rest
+occur fewer than 50 times each. Their sizes are in `PARAM_SIZE` in
+`yeti/shader.py`.
 
 **Comments** are the most useful documentation the files hold. They name the
 stages and channels, e.g. graph `0932C2AC`: "Shader for NPC. -Stage 0:
@@ -1407,12 +1410,12 @@ to any armature bone by `crc32(bone.name)`.
 
 ### 11.2 Skin (type 35)
 
-**Status: confirmed; all 201 parse.** The last dependency of a skinned type 25
+**Status: confirmed; all 483 (files and groups) parse.** The last dependency of a skinned type 25
 visual. A self-contained skeleton for that mesh.
 
 ```
 0x00  u8  0
-0x01  u8  bone count (1–90)
+0x01  u8  bone count (1–99)
 0x02  u8  0
 0x03  bone[bone count], 196 bytes each:
         +0x00  u32  name hash (crc32)
@@ -1443,7 +1446,7 @@ bind[i] = bind[parent(i)] · T(translation[i]) · R(rotation[i])
 So setting each Blender edit bone's matrix to the bind matrix gives the game's
 rest pose.
 
-Character skins have 85–90 bones with human names (`Hips`, `Spine`, …).
+Character skins have 82–99 bones (mostly 88) with human names (`Hips`, `Spine`, …).
 Props and vehicles have their own (`Fbx_Root` with `Bone01`–`Bone53`;
 `Root`, `DoorLiftA1`, `DoorLiftB1`; `Hips` with `Wheel_L1`).
 
@@ -1531,7 +1534,8 @@ record:
     u8   values[size]          padded to 4 with 0xCD
 ```
 
-Record counts: 132,174 bone, 2,509 root and 235 camera/object records.
+Record counts (files and groups): 301,788 bone, 5,687 root and 674
+camera/object records.
 In format 1/7 tracks with a single key, the padding after the key time is not
 cleared (`00 01 02 03`).
 
@@ -1878,7 +1882,7 @@ set on every object with that dependency and on no other.
 | `0x80` | Has a type 84 (exact) |
 | `0x100`, `0x200` | Set on nearly all objects |
 | `0x800` | Has a type 78 (exact) |
-| `0x20000` | Has a type 40 (exact) |
+| `0x20000` | Has a type 40 (every one, plus `1B18CEEA` and `6210C3C6`, which have none) |
 | `0x400000` | Has a type 117 skeleton set (98%): an animated character |
 | `0x800000` | Has a type 52 sound-event record (96%) |
 | `0x2000000` | Set on most of the 313 objects that link other type 13 objects |

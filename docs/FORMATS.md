@@ -1,7 +1,7 @@
 # Formats: where each one lives in the code
 
 The reference for every format is
-[`GhostReconFS/docs/ASSET_FORMATS.md`](../../GhostReconFS/docs/ASSET_FORMATS.md).
+[ASSET_FORMATS.md](https://github.com/Tzeentchnet/GRFS-AppleSilicon/blob/main/docs/ASSET_FORMATS.md).
 It holds the layouts, the evidence and the sample keys. This file does not
 repeat them. It maps each section to the code that implements it, and records
 how the importer turns the data into Blender objects. For the byte-level
@@ -204,7 +204,7 @@ that file without opening the archive. So a scan lasts across restarts until
 the next scan. The catalogue labels each clip with its frame count, its bone,
 camera and object counts, and the first type 48 bank that lists it, directly
 or through type 49. So typing a bank key in the search box lists that bank. It
-also keeps the sorted bone hashes of each clip as one of 227 shared sets.
+also keeps the sorted bone hashes of each clip as one of 226 shared sets.
 **Only clips for the active armature** keeps the clips for which the armature
 has at least half of the bones (by `grfs_hash` or the CRC-32 of the bone name).
 
@@ -235,7 +235,7 @@ These checks were run with the add-on's own parsers on a retail
 | Clip keys against FK on rig `36300002`, median lowest foot | v6 0.114 m (2,799 clips), v4 0.106 m, v5 0.091 m |
 | Same clips on a Blender armature | median lowest foot 0.113 m (rest 0.126 m) |
 | In place, rig `36300002`, 2,039 clips whose Hips travel > 1 m | median travel 2.34 m → 0.08 m |
-| Clips in a type 48 bank | 4,957 / 6,745 (4,750 direct, 219 through type 49) |
+| Clips in a type 48 bank | 4,957 / 6,745 (4,750 direct, 207 only through type 49) |
 | Clips that fit the `A503C11F` armature | 5,346 / 6,745 |
 | Cinematic `F2105E67` rendered through its own camera | character framed and upright |
 | Type 80 hulls that parse with triangles | 16,076 / 16,076 |
