@@ -13,13 +13,15 @@ How this fits with the other format notes:
   statistics, rejected readings). New findings go there first.
 - [FORMATS.md](FORMATS.md) maps each format to the module that implements it
   and says how the importer turns the data into Blender objects.
+- [GAME_DATA.md](GAME_DATA.md) says where the launcher puts the files, what the
+  title updates and DLC add, and which level key is which mission or map.
 - This file gives the layouts and decoding rules in one place, at the level
   of detail needed to write or check a parser. Where it states an evidence
   figure, the figure comes from ASSET_FORMATS.md. Section references such as
   "AF §3.3" point to that file.
 
 All examples come from the retail build `PDC-BLD-037-GR-GRFS1`. Counts are
-for that build.
+for that build. The title update archives are described in §5.6.
 
 ## Contents
 
@@ -27,7 +29,8 @@ for that build.
 2. [Game files and the disc image](#2-game-files-and-the-disc-image)
 3. [`Yeti.big*` outer layer: pages and LZX](#3-yetibig-outer-layer-pages-and-lzx)
 4. [YBIG stream and the shared address space](#4-ybig-stream-and-the-shared-address-space)
-5. [Index, records and group entries](#5-index-records-and-group-entries)
+5. [Index, records and group entries](#5-index-records-and-group-entries), including the
+   [title update archives](#56-patch-archives-tu2big-and-tu3big)
 6. [Type registry](#6-type-registry)
 7. [How the types link](#7-how-the-types-link)
 8. [Textures: types 32 and 126](#8-textures-types-32-and-126)
@@ -94,9 +97,13 @@ After installation, the launcher's `Game/` folder
 | `newYetiShadersX360.sdf` / `.sat`, `newshaderlist.txt`, `ShaderAliases.ini` | Compiled Xenos shaders and their names | No |
 | `Sound_Bin_Xenon/*.sndbig` | Audio banks | No |
 | `Video/*.bik`, `*.ysrt` | Bink movies and subtitles | No |
-| `Language/oasis_*.inf` | Localized text | No |
+| `Language/Oasis_*.inf` | Localized text, one `id:type:…:text` line per string | No |
 | `COMMON/startup*.tga` | Loading screens (plain TGA) | No |
-| `Default.xex`, `AICLASS_X360_F.xex` | Game code | No |
+| `Default.xex`, `AICLASS_X360_F.xex`, `UplayBrowser.xex` | Game code. Title Update 3 adds an `.xexp` patch beside each. | No |
+
+Title updates and DLC add archives of their own (`tu2.big`, `tu3.big`,
+`dlc1.big` …) in other folders ([GAME_DATA.md](GAME_DATA.md)). They have no
+page table, so `BigPart` rejects them; §5.6 gives their layout.
 
 `yeti/big.py` looks for `Yeti.big` and `Yeti.big1` … `Yeti.big7`, opens those
 that exist, and sorts them by the part number in their YBIG header (§4), not
@@ -235,10 +242,10 @@ Each part's decompressed stream starts with:
 
 ```
 0x00  char[4]  'YBIG'
-0x04  u16      version (0x0401)
+0x04  u16      version (0x0401; 0x0101 in title updates)
 0x06  u16      part number (0, 1, 2, 3)
 0x08  u64      split size (0x6A7A04DA in all four parts)
-0x10  u64      index offset (0x10000)
+0x10  u64      index offset (0x10000; 0x800 in title updates)
 0x18  u64      global start
 0x20  u64      global end
 0x28  u64      build stamp
@@ -280,7 +287,8 @@ The index is in part 0 only, at stream offset `0x10000` (global 0). Its header
 is `0x80` bytes:
 
 ```
-0x00  u32       type count (135)
+0x00  u16       type count (135)
+0x02  u16       folder slots (0; used by title updates, §5.6)
 0x04  u32       entry count (387,730)
 0x08  u32       ? (0x01090001)
 0x0C  u32       0
@@ -290,10 +298,11 @@ is `0x80` bytes:
 0x1C  char[32]  build string 'PDC-BLD-037-GR-GRFS1', NUL-padded
 0x3C  u8[16]    0
 0x4C  u32       ? (0x0002AB5C)
-0x50  u32       0
+0x50  u16       0
+0x52  u16       archive id? (0; 1000 in tu2.big, 1001 in tu3.big)
 0x54  u16       ? (0x0301)
 0x56  u16       0
-0x58  char[40]  '/Data/', NUL-padded
+0x58  char[40]  '/Data/', NUL-padded     the root of the editor's folder tree
 ```
 
 Only the two counts and the build string are used.
@@ -310,7 +319,9 @@ Only the two counts and the build string are used.
 0x09  u8   is_group (0 = file entry, 1 = group entry)
 ```
 
-Keys are unique across the index. There is no name field anywhere.
+Keys are unique across the index. The disc's index has no name field. It is
+the stripped form of a longer entry that also holds the asset's name and
+folder, which the title updates still use (§5.6).
 
 **Data base.** The data area begins right after the entry table, rounded up
 to 8 and measured from the index start:
@@ -327,11 +338,22 @@ A **file entry** (`is_group = 0`; 310,384 of them) has its record at global
 address `value × 8 + data_base`:
 
 ```
-0x00  u32  size              bytes that follow this 8-byte header (deps included)
+0x00  u32  size              bytes after this word: n_deps, deps and payload
 0x04  u32  n_deps
 0x08  u32  deps[n_deps]      keys of other entries; 0xFFFFFFFF = none
-...        payload           size − 4 × n_deps bytes, type-specific
+...        payload           size − 4 − 4 × n_deps bytes, type-specific
 ```
+
+The record ends at `4 + size`, and the next one starts at the next multiple of
+8. This holds for all 683,539 stored records.
+
+> **`size` counts the `n_deps` word.** Earlier versions of these notes left
+> that out, which made every payload 4 bytes too long. The extra bytes are
+> alignment padding or the start of the next record. `YetiBig.read_split`
+> still returns them: drop the last 4 bytes of what it returns to get the
+> payload described here. `banks.read_table` and `mesh.parse_buffers` allow for
+> them; the other parsers do not look that far
+> ([FORMATS.md](FORMATS.md#code-map)).
 
 The dependency list is the reliable way to follow links between assets. In
 every type that was sampled, its keys resolve to index entries (or are
@@ -339,7 +361,8 @@ every type that was sampled, its keys resolve to index entries (or are
 descriptor at *k*, its first pixel chunk at *k* + 1), but this is not a rule;
 always follow the dependencies.
 
-`YetiBig.read_split(key)` returns `(deps, payload)`.
+`YetiBig.read_split(key)` returns `(deps, payload)`, with the 4 extra bytes
+described above.
 
 ### 5.4 Group entries
 
@@ -364,8 +387,9 @@ dependencies). Its payload is:
 
 `value[first .. first + count − 1]` are the copies. Each is encoded like a
 file entry's value: the copy's record (§5.3) is at `value × 8 + data_base`.
-The copies have identical headers, and their bytes are equal except that some
-differ in the last 1 to 4 bytes. Read the first.
+The copies are identical. (Read 4 bytes too far, as earlier notes did, some
+seem to differ at the end, because different records follow them.) Read the
+first.
 
 The `(first, count)` slices of all groups tile the list exactly. Group entries
 cannot be skipped: for example 3,775 type 25 visuals and 15,500 type 13
@@ -384,69 +408,170 @@ def read_split(key):
     v = group_list[e.value & 0x7FFFFFF] if e.is_group else e.value
     g = v * 8 + data_base
     size, n_deps = unpack('<II', read_global(g, 8))
-    data = read_global(g + 8, size)
-    return unpack('<%dI' % n_deps, data), data[4 * n_deps:]
+    data = read_global(g + 8, size - 4)
+    return unpack_from('<%dI' % n_deps, data), data[4 * n_deps:]
 ```
+
+### 5.6 Patch archives: `tu2.big` and `tu3.big`
+
+**Status: confirmed on both title updates; the importer does not read them.**
+The DLC archives probably use this layout too, but none has been examined.
+
+A patch archive is a plain YBIG stream: no page table and no compression. The
+file is padded to a multiple of 2,048 bytes. Its index keeps what the disc's
+index leaves out: names, time stamps and the editor's folder tree.
+
+```
+0x000  stream header (§4.1)      version 0x0101, part 0, split size 0xC0000000,
+                                 index offset 0x800, global start 0
+0x800  index header (§5.1)       0x80 bytes; type count 135
+0x880  entry[entry count]        96 bytes each
+...    folder[folder slots]      64 bytes each
+...    records (§5.3)
+```
+
+Entry:
+
+```
+0x00  u32       value
+0x04  u32       key
+0x08  u32       0
+0x0C  u16       type
+0x0E  u16       folder index
+0x10  u32       time stamp, Unix time
+0x14  u16       0
+0x16  u16       ? (15)
+0x18  i32       next entry in the same folder; −1 = last
+0x1C  u32       ? (not the CRC-32 of the record, payload or name)
+0x20  char[60]  name, NUL-padded
+0x5C  u32       ? (1)
+```
+
+Folder:
+
+```
+0x00  i32       first entry in this folder; −1 = none
+0x04  u16       parent folder                  0xFFFF = none
+0x06  u16       first child folder             0xFFFF = none
+0x08  u16       next folder with this parent   0xFFFF = none
+0x0A  char[54]  name, NUL-padded
+```
+
+Unused folder slots are all zero. An entry's record is at stream offset
+
+```
+end of the folder table + value × 8
+```
+
+where the folder table ends at `0x880 + 96 × entry count + 64 × folder slots`.
+Records have the format of §5.3. Bytes left over from earlier builds can lie
+before the first record, so always go through the index.
+
+| | `tu2.big` | `tu3.big` |
+| --- | --- | --- |
+| Entries | 26 | 6 |
+| Folder slots (used) | 52 (29) | 24 (18) |
+| Records start at | `0x1F40` | `0x10C0` |
+| Entry types | 23 × 13, 40, 79, 119 | 2 × 80, 2 × 86, 2 × 112 |
+
+An entry whose key is also in the disc's index presumably replaces that asset,
+and a new key adds one.
+
+**Names.** Follow the folder's parents for the full path, for example:
+
+```
+/Data/- 13 - Maps Adversarial/MA06-OilRig/MA06-OilRig_ART/Modelisation/Game object
+/Data/- 23 - integrated props/06 - Moscow/PRO-MSC-StreetBarrier/Modelisation/Collision object
+/Data/- 11 - Fire/20 - Menu Shell/MenuShell/Fire/Package
+```
+
+The last folder gives the editor's own word for the type:
+
+| Folder | Types |
+| --- | --- |
+| `Game object` | 13 |
+| `Collision object` | 80, 86 |
+| `Package` | 112 |
+| `Dust Fx` | 40, 119 |
+| `Zone` | 79 |
 
 ---
 
 ## 6. Type registry
 
-Counts are file entries; "+ g" adds group entries where they were counted.
-"Section" points to this file. Types not listed have not been looked at.
+Counts are file entries; "+ n g" adds *n* group entries. "Section" points to
+this file. These are all 69 types in the index.
 
 | Type | Count | What it is | Status | Section |
 | --- | --- | --- | --- | --- |
+| 1 | 1 | Root settings (key `0x02000000`): names and keys of the global files | Confirmed | §6.2 |
 | 2 | 1 | Root list of levels (key `0x1001`) | Probable | §14.2 |
 | 3 | 1 | Group list (key `0x1000`) | Confirmed | §5.4 |
 | 4 | 500 + 178 g | World | Confirmed for links | §14.5 |
-| 6 | 500 | Per-world settings (`CHNK`) | Unknown | §14.5 |
+| 6 | 500 + 178 g | Per-world settings (`CHNK`) | Unknown | §14.5 |
 | 7 | 500 + 178 g | World object list | Confirmed | §14.6 |
-| 9 | — | Lists type 14 records | Unknown | — |
+| 9 | 153 + 46 g | Lists type 14 records | Unknown | — |
 | 13 | 114,642 + 15,500 g | Placed object: matrix, visual, components | Confirmed for matrix and links | §14.8 |
-| 16 | — | Curve, referenced by type 129 curve columns | Unknown | §16.4 |
-| 19 | 1,335 | Action set (`CHNK`): clips and objects | Probable | §13.6 |
-| 20 | 80 | 200–360 KB, padded with `FF`; visibility or lightmap data? | Unknown | — |
-| 25 | 9,549 (13,324 with g) | Visual: geometry parts, materials, skin | Confirmed | §10.1 |
-| 27 | 9,602 | Geometry header: batches, palettes, bounding box | Confirmed | §10.2 |
+| 14 | 2,219 + 104 g | Refers to placed objects; strings such as `Start_Truck`, `BeforeCurve`. Paths? | Unknown | — |
+| 16 | 548 + 20 g | Curve, referenced by type 129 curve columns | Unknown | §16.4 |
+| 17 | 1 | `2B399C30` | Unknown | — |
+| 19 | 1,335 + 237 g | Action set (`CHNK`): clips and objects | Probable | §13.6 |
+| 20 | 80 + 34 g | Typically 150 KB, up to 1.8 MB, padded with `FF`; visibility or lightmap data? | Unknown | — |
+| 25 | 9,549 + 3,775 g | Visual: geometry parts, materials, skin | Confirmed | §10.1 |
+| 27 | 9,602 + 4,329 g | Geometry header: batches, palettes, bounding box | Confirmed | §10.2 |
 | 28 | 61,559 + 8,467 g | Per-instance vertex colours of a placed object | Confirmed for pairing | §14.9 |
-| 30 | 3,484 (6,985 with g) | Material | Partly decoded | §9.1 |
-| 32 | 15,008 (20,793 with g) | Texture descriptor | Confirmed | §8.1 |
-| 35 | 201 | Skin: a mesh's own bones and bind matrices | Confirmed | §11.2 |
-| 38 | 224 (642 with g) | Shader graph | Layout confirmed | §9.3 |
-| 40 | — | Object component (flag `0x20000`) | Unknown | §14.8 |
-| 41 | 55 | About 393 KB each, a regular grid; terrain or heights? | Unknown | — |
-| 48 | 174 (399 with g) | Animation bank | Confirmed for clip lists | §13.2 |
-| 49 | 146 (312 with g) | Sub-list of clips inside a bank | Probable | §13.3 |
-| 50 | 3,766 (6,745 with g) | Animation clip | Confirmed | §12 |
-| 51 | 2,408 (4,523 with g) | Clip events (`.aev`) | Partly decoded | §13.1 |
-| 52 | — | Sound-event record of an object (flag `0x800000`) | Unknown | §14.8 |
+| 30 | 3,484 + 3,501 g | Material | Partly decoded | §9.1 |
+| 32 | 15,008 + 5,785 g | Texture descriptor | Confirmed | §8.1 |
+| 35 | 201 + 282 g | Skin: a mesh's own bones and bind matrices | Confirmed | §11.2 |
+| 38 | 224 + 418 g | Shader graph | Layout confirmed | §9.3 |
+| 40 | 3,422 + 1,660 g | Effect ("Dust Fx"); object component (flag `0x20000`). Refers to a material (30), other effects (40) and sometimes a geometry (27) | Probable | §14.8 |
+| 41 | 55 + 8 g | 1.57 MB each, a regular grid; terrain or heights? | Unknown | — |
+| 48 | 174 + 225 g | Animation bank | Confirmed for clip lists | §13.2 |
+| 49 | 146 + 166 g | Sub-list of clips inside a bank | Probable | §13.3 |
+| 50 | 3,766 + 2,979 g | Animation clip | Confirmed | §12 |
+| 51 | 2,408 + 2,115 g | Clip events (`.aev`) | Partly decoded | §13.1 |
+| 52 | 787 + 346 g | Sound events (`Play_…`, `Stop_…`) of an object (flag `0x800000`) | Probable | §14.8 |
 | 54 | 220 | Level manifest | Confirmed | §14.3 |
-| 61 | — | Per-world data | Unknown | §14.5 |
-| 78, 79, 84 | — / 4,976 / — | Trigger or physics components | Unknown | §14.8 |
-| 80 | 11,054 (16,076 with g) | Collision hull | Confirmed | §15.2 |
-| 81 | 7,051 | Collision reference: lists hulls | Confirmed for links | §15.1 |
-| 86 | 11,054 | Named collision object | Confirmed for the name | §15.3 |
+| 60 | 183 | — | Unknown | — |
+| 61 | 235 + 64 g | Per-world sound data: lists type 52 entries; chunks `SERI`, `aa01`, `ac01`, `ase1`, `ai01`, `agv1` | Probable | §14.5 |
+| 62 | 1 | Sound settings (`B7101620`) | Probable | §6.2 |
+| 63 | 128 + 11 g | — | Unknown | — |
+| 64 | 58 + 12 g | Sound areas, by name (`MH01_Amb_Rfx_Town01`) | Probable | §14.10 |
+| 78 | 3,105 + 1,411 g | Object component; refers to a type 79 zone | Unknown | §14.8 |
+| 79 | 4,976 + 2,633 g | Zone ("Zone" in the title updates); can list placed objects | Probable | §14.8 |
+| 80 | 11,054 + 5,022 g | Collision hull | Confirmed | §15.2 |
+| 81 | 7,051 + 2,663 g | Collision reference: lists hulls | Confirmed for links | §15.1 |
+| 82 | 1 | List of physics materials (`DD008657`) | Probable | §15.4 |
+| 83 | 112 | Physics material | Probable | §15.4 |
+| 84 | 2,153 + 1,310 g | Object component | Unknown | §14.8 |
+| 86 | 11,054 + 5,022 g | Named collision object | Confirmed for the name | §15.3 |
 | 87 | 71 | Loader: one bank of objects | Confirmed | §16.2 |
 | 88 | 1 | Bank list (`BD10946B`) | Confirmed | §16.1 |
 | 95 | 63 + 10 g | World list with group names | Probable | §14.4 |
-| 111 | 234 with g | Animation set | Probable | §13.4 |
-| 112, 113 | 5, 1 | Large, refer to textures; terrain? | Unknown | — |
+| 111 | 109 + 125 g | Animation set | Probable | §13.4 |
+| 112 | 5 + 98 g | Menu or HUD package ("Fire"): lists textures and fonts by editor file name | Probable | §6.3 |
+| 113 | 1 + 4 g | Font (`Tango Charlie HUD XBOX Regular`) | Probable | §6.3 |
 | 114 | 489 + 169 g | Streaming grid (`TDRG`) | Header confirmed | §14.7 |
-| 115 | 12,214 | Vertex and index buffers | Confirmed | §10.3 |
-| 116 | — | Large point list; navigation? | Unknown | — |
-| 117 | — | Skeleton set: refers to a type 134 rig | Probable | §11.4 |
-| 120, 125 | — | Object components | Unknown | §14.8 |
-| 121 | — | Configuration file (bank names in `1F10C807`) | Partly decoded | §16.3 |
-| 122 | — | Script names (`L0Save_And_Load`) | Unknown | — |
-| 126 | 23,923 | Texture pixel chunk | Confirmed | §8.2 |
+| 115 | 12,214 + 1,717 g | Vertex and index buffers | Confirmed | §10.3 |
+| 116 | 310 + 58 g | Large point list; navigation? | Unknown | — |
+| 117 | 1 + 9 g | Skeleton set: refers to a type 134 rig | Probable | §11.4 |
+| 118 | 46 + 654 g | Part of an effect set: refers to one material (30), rarely to a type 40 effect | Probable | §7 |
+| 119 | 11 + 146 g | Effect set ("Dust Fx"): lists type 118 entries, rarely type 40 | Probable | §7 |
+| 120 | 3 + 13 g | Object component: lists type 119 effect sets | Probable | §14.8 |
+| 121 | 1 | Configuration file (bank names, `1F10C807`) | Partly decoded | §16.3 |
+| 122 | 690 + 238 g | Script names (`L0Save_And_Load`) | Unknown | §14.10 |
+| 125 | 155 + 199 g | Hooks: named attachment points of an object | Confirmed for the layout | §16.7 |
+| 126 | 23,923 + 4,412 g | Texture pixel chunk | Confirmed | §8.2 |
+| 127 | 6 + 6 g | Refers to menu packages (112) and normal maps (255) | Unknown | — |
+| 128 | 71 + 42 g | 12,553 bytes each, rising byte triples; colour-grading table? | Unknown | — |
 | 129 | 67 | Data table | Confirmed for 46 tables | §16.4 |
-| 131 | — | Record structure names (`8E000C31`) | Unknown | §16.5 |
-| 134 | 2 (10 with g) | Skeleton (rig) | Confirmed | §11.3 |
-| 135 | 495 | Per-world data | Unknown | §14.5 |
-| 140 | 77 | Float vector records; light probes? | Unknown | — |
-| 144 | 7 | Vehicle animation layers (`CHNK askt`, `anil`) | Unknown | §13.5 |
-| 145 | 42 | Up to 900 KB; navigation or AI data | Unknown | — |
+| 131 | 1 | Record structure names (`8E000C31`) | Unknown | §16.5 |
+| 134 | 2 + 8 g | Skeleton (rig) | Confirmed | §11.3 |
+| 135 | 495 + 170 g | Per-world data | Unknown | §14.5 |
+| 140 | 77 + 17 g | Float vector records; light probes? | Unknown | — |
+| 141 | 47 + 5 g | Refers to placed objects | Unknown | — |
+| 144 | 7 g | Vehicle animation layers (`CHNK askt`, `anil`) | Unknown | §13.5 |
+| 145 | 42 + 18 g | Up to 1.9 MB; navigation or AI data | Unknown | — |
 | 255 | 286 + 542 g | Normal-map reference | Confirmed | §9.2 |
 
 ### 6.1 `CHNK` payloads
@@ -465,6 +590,32 @@ A payload often begins with `CHNK SERI`, whose `n` equals the record's
 `n_deps`. Most chunk bodies are undecoded; the ones that are appear in their
 type's section.
 
+### 6.2 Root settings (type 1)
+
+**Confirmed for the names and keys.** One entry, `02000000`. It names the
+game's global files and gives the key of each:
+
+| Name | Key | Type |
+| --- | --- | --- |
+| `InitialMapKey` | `A210095E` | 4, a world |
+| `GameMaterialListKey` | `DD008657` | 82, physics materials (§15.4) |
+| `SoundIniKey` | `B7101620` | 62, sound settings |
+| `AIConstFileKey` | `1F10C807` | 121, configuration (§16.3) |
+| `DefaultDynamicBankListKey` | `BD10946B` | 88, bank list (§16.1) |
+| `VisualShaderFileKey` | `2901E65E` | 38, shader graph |
+| `AIParamListFileKey` | `8E000C31` | 131, structure names (§16.5) |
+
+It also has a `Flags` value.
+
+### 6.3 Menu packages and fonts (types 112 and 113)
+
+**Probable.** A type 112 entry is a "Fire" package: the menus, or part of the
+HUD. Its dependencies are type 32 textures, type 113 fonts and other
+packages. It names its images by their editor file, such as
+`ExtractedFireFiles\ICO_PNGs\ICO_CorruptedSave.png`. Type 113 is a font, for
+example `Tango Charlie HUD XBOX Regular`. Title Update 3 replaces two
+packages, `Main` (`1A200231`) and `Campaign` (`1A2003C3`).
+
 ---
 
 ## 7. How the types link
@@ -479,7 +630,9 @@ Followed through dependency keys:
                             └► 6, 114 grid, 135, 61     ├► 28 per-instance colours
                                                         ├► 81 collision ─► 80 hull ─► 86 name
                                                         ├► 111 animation set ─► 48 bank
-                                                        └► 117 skeleton set ─► 134 rig
+                                                        ├► 117 skeleton set ─► 134 rig
+                                                        ├► 125 hooks (attachment points)
+                                                        └► 120 effects ─► 119 ─► 118 ─► 30 material
 
 25 visual ─► 27 geometry header ─► 115 vertex/index buffers
           ├► 30 material (one per slot) ─► 32 texture ─► 126 pixel chunks
@@ -493,6 +646,8 @@ Followed through dependency keys:
 19 action set ─► 50 clips, 13 objects
 88 bank list ─► 87 loader (one per bank ID) ─► 13 objects
 129 data table ─► 16 curves; rows name objects by (bank ID, element ID)
+82 physics material list ─► 83 physics materials
+112 menu package ─► 32 textures, 113 fonts, 112 packages
 ```
 
 Bones are not linked by key. Skins, skeletons and clips identify a bone by the
@@ -508,7 +663,7 @@ Bones are not linked by key. Skins, skeletons and clips identify a bone by the
 
 Dependencies: the type 126 pixel chunks of this texture, largest mips first.
 
-Payload, 35 to 59 bytes:
+Payload, 25 to 51 bytes:
 
 ```
 0x00  u32  4
@@ -549,8 +704,7 @@ No dependencies. Two storage modes, told apart by the `u16` at `0x06`.
 0x06  u16  0
 0x08  u8   first mip level in this chunk
 0x09  u8   number of mip levels in this chunk
-0x0A  ...  mip data, uncompressed
-end-4 u32  unknown
+0x0A  ...  mip data, uncompressed, to the end of the payload
 ```
 
 In both modes the (inflated) data is the chunk's mips, largest first, tightly
@@ -659,7 +813,7 @@ leading null and the shader, in order: type 32 keys, type 255 entries and
 `0xFFFFFFFF` for an empty stage. Shader-graph texture nodes address them by
 stage (§9.3).
 
-**Payload**, about 140–171 bytes, mostly undecoded:
+**Payload**, 89–191 bytes (123 is the most common), mostly undecoded:
 
 ```
 0x00  u8   1 (in every material)
@@ -713,7 +867,7 @@ whose type 38 graph contains `_vProjPosition`, draws a screen-space quad
   1 wrap); `a` and `b` are undecoded.
 - **Material inputs (confirmed position, probable roles).** The payload ends
   with three RGBA blocks, found in all 6,985 materials:
-  `a0 01 f32[4]`, `02 60 01 f32[4]`, `?? a0 01 f32[4]`, then 4 bytes. They
+  `a0 01 f32[4]`, `02 60 01 f32[4]`, `?? a0 01 f32[4]`. They
   are the values of the shader's `MaterialInput2`, `MaterialInput1` and
   `MaterialInput3`, i.e. of its `MaterialColor_Diffuse`, `_Emissive` and
   `_Specular` nodes. Evidence: the second block differs from (0, 0, 0, 0) in
@@ -728,8 +882,10 @@ whose type 38 graph contains `_vProjPosition`, draws a screen-space quad
 
 ```
 deps:     [k + 1, texture (type 32), k + 1, 0xFFFFFFFF]     k + 1 resolves to nothing
-payload:  u32 (a small value, e.g. 0x2A24)
+payload:  empty
 ```
+
+(The "small value" in earlier notes was the start of the next record; §5.3.)
 
 The texture is format 39 in 659 entries, 40 in 154 and 12 in 11. Type 255 is
 the **only** thing that refers to format 39/40 textures, so a material's normal
@@ -766,7 +922,6 @@ editor layout:
   u32 × 3
   per sub-graph: i32 view_x, i32 view_y, f32 zoom, u32 n,
                  n × 132 bytes { u32 node (1-based), i32 x, i32 y, 0 × 28, u32 1, u32 flags }
-u32   0
 ```
 
 - **Sub-graphs.** Sub-graph 0 is the full shader. The others are LOD
@@ -1004,8 +1159,9 @@ skin.
 0x0A  u8   0
 0x0B  f32  (a, b) × L                     (0, 100) first, then pairs such as (10, 25)
 ...   u16  material slots × (P × max(L, 1))   one count per part, LOD-major
-...   4–5 bytes (unknown)
 ```
+
+The payload ends there.
 
 The meaning of the `(a, b)` floats is unknown (switch distances or screen
 sizes, probably).
@@ -1036,7 +1192,8 @@ state). With `L > 0`, each LOD repeats the same `P` pieces at lower detail
 
 ### 10.2 Geometry header (type 27)
 
-**Status: confirmed; the parse reaches the trailer in 9,596 of 9,602.**
+**Status: confirmed; all 13,931 entries (files and groups) parse to the last
+byte.**
 
 **Dependencies:** the type 115 buffer key; skinned geometry has a second
 dependency, `0xFFFFFFFF`.
@@ -1072,9 +1229,13 @@ u16  total vertices
 u16  total indices
 u16  0
 f32  min x, min y, min z, max x, max y, max z     bounding box of the decoded positions
-u8   0xFF (0 in 27 entries)
-u8   ?[4]                           all zero in 7,767 entries
+u8   0xFF
+if a == 18:                         149 entries (files and groups), all skinned
+  u32 ?                             0–25
+  f32 (1, 0, 0), (1, 0, 0)          ?
 ```
+
+The payload ends there: this accounts for every byte of all 13,931 entries.
 
 **Batches.** A batch is a run of consecutive type 115 submeshes drawn with one
 material and one bone palette. Its material index points into the part's slot
@@ -1120,13 +1281,15 @@ D     vertex declaration, D = 0x4F + 0x80 × S:
 ...   u16 BE offset table
 VB    vertex count × 32 bytes
 IB    index count × u16 LE
-      16-byte trailer
+      12-byte trailer
 ```
 
-The record size is exactly `VB + 32 × vertices + 2 × indices + 16` in 12,207
-of 12,214 entries. For the other seven (for example `AE101FBC`), the importer
-first tries `VB = size − 16 − 2 × indices − 32 × vertices`, then scans for a
-start whose indices all fall below the vertex count.
+The payload size is exactly `VB + 32 × vertices + 2 × indices + 12` in 13,913
+of 13,931 entries, groups included. The other 18 (for example `AE101FBC`) have
+extra data. For them the importer first tries the vertex buffer that would end
+at the trailer, then scans for a start whose indices all fall below the vertex
+count. (Its code says 16 rather than 12 because of the 4 extra bytes that
+`read_split` returns, §5.3.)
 
 **Submeshes** are consecutive ranges of both the vertex and the index buffer,
 in block order. Their counts add up to the header totals.
@@ -1265,7 +1428,6 @@ visual. A self-contained skeleton for that mesh.
 ...   names[bone count]:
         u8   length, NUL included
         char name[length]
-...   4 bytes (00 00 00 00 or 00 00 00 46)
 ```
 
 The bone order is the skin's own; type 27 palettes index it.
@@ -1348,7 +1510,7 @@ times are **big-endian**.
 | `0x08`–`0x12` | — | unknown | — |
 | `0x0C` | `u32` unknown (grows with the clip) | (inside the unknown bytes) | `u32` unknown |
 | Records start | `0x10` | **`0x13`** | `0x10` |
-| After the records | trailer (§12.5) | nothing | `u32 ?`, `u32` own key, 4 bytes |
+| After the records | trailer (§12.5) | nothing | `u32 ?`, `u32` own key |
 
 Versions 5 and 6 store no frame rate; assume 30 fps.
 
@@ -1427,7 +1589,17 @@ u32  unknown          0 in 2,535 clips; non-zero in 998 (e.g. EB EC FE 7C in B32
 u32  the clip's own archive key
 u16  key count
 key times[key count]  u8 frame numbers, or u16 LE if frame count > 255
+if key count > 0:
+  u16 k               0 in 5,289 clips
+  if k > 0:           55 clips
+    { u16 frame, u16 ? } × k
+    u16 ?
 ```
+
+The part after the key times is probable. It accounts for the end of 6,348 of
+6,394 clips, 1,004 of which have no key times; the other 46 end in some other
+way. The importer does not read it. In `B32103AE` it is `k = 2`, `(0, 2)`,
+`(440, 3)`, then 441; perhaps cuts within a cutscene.
 
 Find the trailer by the own key, not by a zero word. The first key time is 0
 and the last is `frame count − 1`.
@@ -1518,7 +1690,6 @@ char[4]  '.aev'
 u32      version          6 (1,227 files), 5 (941), 1 (122), 4 (118)
 u32      event count
 ...      events
-u32      trailing value
 ```
 
 Versions 1 and 4, in 277 of 393 entries, have fixed-size events:
@@ -1546,21 +1717,22 @@ contents. Of 399 banks: 333 list type 50 clips directly, 31 list type 49
 entries, 89 also list type 144 vehicle layers, 4 list other banks and 34 list
 nothing that resolves. A bank holds clips for one skeleton.
 
-The payload (18 bytes to about 1 KB: a small count, then 20-byte entries with
+The payload (14 bytes to 53 KB: a small count, then 20-byte entries with
 floats such as 0.2, 0.2, 1.0) is undecoded.
 
 Levels list banks directly among their dependencies.
 
 ### 13.3 Type 49
 
-**Probable.** Listed by banks; its dependencies are type 50 clips. Probably
-blend parameters.
+**Probable.** Listed by banks; its dependencies are type 50 clips. The payload
+is 6 or 18 bytes, probably blend parameters.
 
 ### 13.4 Animation set (type 111)
 
 **Probable.** Dependencies: type 48 banks and further type 111 sets
-(`B212D429`: 7 banks and one 111). Payload, 10 bytes:
-`02 00 00 00 01 00 00 00 nn 00`. A character's type 13 objects depend on
+(`B212D429`: 7 banks and one 111). Payload, 6 bytes: `u32 2` (1 in
+`82100055`), then a `u16` count of the type 48 banks among the dependencies
+(exact in all 234 entries). A character's type 13 objects depend on
 these. Following `111 → 111 … → 48 → 50` (and `48 → 49 → 50`) gives the clips
 the game loads for that character.
 
@@ -1605,8 +1777,7 @@ meaning). Not needed: list the type 54 entries from the index instead.
 'CHNK' 'SERI' u32 size, u32 n_deps
 'CHNK' 'FIA1' u32 size, u32 n_deps
 u32  n                       = n_deps
-u32  record_size[n]          the dependency's size field + 4
-u32  0
+u32  record_size[n]          the dependency's size field + 4: its whole record (§5.3)
 ```
 
 The records are stored mostly in this order, which is where the group copies
@@ -1628,7 +1799,8 @@ u16   world count          this group takes the next `count` type 4 dependencies
 u32   id
 ```
 
-These are the only level names in the archive.
+These are the only names of level parts in the archive. To find out which
+mission or map a level is, see §14.10.
 
 ### 14.5 World (type 4)
 
@@ -1647,7 +1819,6 @@ numbers. No lighting, sun or fog values were found here or in type 6.
 ```
 u8[8]  0
 u32    13 × n_deps          the type of each dependency
-u8[4]  ?
 ```
 
 Some listed keys are in no index entry (2,274 of 4,268 in level `0162924F`);
@@ -1734,7 +1905,10 @@ by type. The importer takes the first dependency of each type.
 | type 81 | Collision (§15). The hull is in the visual's local space; apply the object's matrix to it too. |
 | type 111 | Animation set (§13.4) |
 | type 117 | Skeleton set (§11.4) |
-| types 84, 78 → 79 | Detection zone or physics component (triggers, destructibles). Not decoded. |
+| type 125 | Hooks: named attachment points (§16.7) |
+| type 40 | An effect, with its material (probable) |
+| type 120 | Effects, `120 → 119 → 118 → 30` (probable) |
+| types 84, 78 → 79 | Zone or physics component (triggers, destructibles). The title updates file type 79 under "Zone". Not decoded. |
 
 ### 14.9 Per-instance colours (type 28)
 
@@ -1743,7 +1917,6 @@ by type. The importer takes the first dependency of each type.
 ```
 u16  count                    = vertex count of the object's visual
 u8   colour[count][4]         memory order R, G, B, A (probable)
-u8   ?[4]
 ```
 
 Colour *i* belongs to vertex *i* of the visual's type 115 buffer. It is baked
@@ -1753,6 +1926,19 @@ visibility; keep it separate.
 
 Because the colours belong to the object, a mesh shared between instances
 cannot carry them: copy the mesh per object to use them.
+
+### 14.10 Which level is which
+
+**Confirmed for the codes; the names are matched by order.** No level has a
+name, but the sounds and scripts it loads carry the name of its mission. Take
+the level's type 54 dependencies of types 52, 61, 64, 122 and 19, and look in
+their payloads for a mission code: `C` and three letters for the campaign
+(`CZAM`, `CMSC`), `MA` and two digits for multiplayer maps, `MH` and two digits
+for Guerrilla maps. For example, a type 64 sound area is called
+`MH01_Amb_Rfx_Town01`.
+
+Levels of one mission have consecutive keys. [GAME_DATA.md](GAME_DATA.md#which-level-is-which)
+has the full table, with mission and map names.
 
 ---
 
@@ -1777,14 +1963,15 @@ u16  t
 { u16 surface, u16 i0, u16 i1, u16 i2 } × t        triangles
 f32  face normal[t][3]
 u8   surface entry[k][16]                           k = largest surface value
-u8   tail[42]                                       ends in a 2-byte value
+u8   tail[38]                                       undecoded
 ```
 
 Every index is below `n` and the size works out exactly. Triangles are
 counter-clockwise. `surface` runs 0–7: a value *s* in 1 … k selects entry
 *s* of the table, 0 selects none. The entries hold small IDs such as `0x15`,
-`0x23` and `0x6B`, probably physics materials (undecoded). Points are in the
-visual's local space.
+`0x23` and `0x6B`, probably physics materials. They are not simply positions in
+the material list of §15.4: some are larger than its 112 entries. Points are in
+the visual's local space.
 
 ### 15.3 Named collision object (type 86)
 
@@ -1799,6 +1986,15 @@ Name prefixes include `MOD` (model), `PRO` (prop), `DEG` (destructible),
 `COV` (cover) and `DES`. The `_RT`, `_CN`, `_sb<n>` suffixes are variants.
 These names are the only object names in the geometry data (§17).
 
+### 15.4 Physics materials (types 82 and 83)
+
+**Probable.** `DD008657` (type 82; `GameMaterialListKey` in the root settings,
+§6.2) names and describes the properties a surface can have, among them
+friction, `VisionPermeable`, `SoundID` and `BulletImpactMarkGroup`. Its 112
+dependencies are the 112 type 83 entries, one per material. Each holds pairs of
+a property hash and a value. How a hull's surface entry selects one is not
+known.
+
 ---
 
 ## 16. Banks and data tables: types 88, 87, 121, 129 and 131
@@ -1810,7 +2006,7 @@ objects.
 ### 16.1 Bank list (type 88)
 
 One entry, `BD10946B`. Its 71 dependencies are the 71 type 87 loaders. The
-payload is `u32 71` and one more byte. The order is not the bank ID; read the
+payload is one byte, 71. The order is not the bank ID; read the
 ID from each loader.
 
 ### 16.2 Loader (type 87)
@@ -1826,7 +2022,6 @@ record[count]:
     char name[]
   u16 link count
   { u8 bank ID, u8 element ID } × link count
-u8  tail[4]                         usually zero
 ```
 
 Each record that is not a named group takes the **next dependency key** in
@@ -1861,7 +2056,6 @@ followed by a `u32` bank ID. 27 names, fewer IDs (`Camera`,
         u8   type
         u32  offset in the in-memory row
 ...   row[rows]                           packed in column order, NOT at the offsets above
-...   u8 tail[4]
 ```
 
 Stored size of each column, by type:
@@ -1877,7 +2071,7 @@ Stored size of each column, by type:
 | 15 | 4 | undecoded |
 | 6, 9, 14, 16, 100 | ? | undecoded; 13 of the 15 tables that do not parse have a type 100 column |
 
-The row count is `(payload − first row offset − 4) / stored row size`; it must
+The row count is `(payload size − first row offset) / stored row size`; it must
 divide exactly. Some column names repeat (`Piercing Level`); both are stored.
 `read_table` keeps the first value of each name.
 
@@ -1911,14 +2105,63 @@ weapon record links (bank, element) …           ─► same chain, followed tr
 This reaches 146 visuals: 71 weapons, 58 in bank 70 and 17 in bank 69. 60 of
 the 71 weapon visuals share an 11-bone rig (`gunroot`, `h_RightHand`, …,
 `h_WeaponStow`). Skinned parts are modelled in the weapon's space; static
-sights and bipods about their own origin, with mount offsets not yet found.
+sights and bipods about their own origin. The hooks below are the best lead
+for where they mount.
+
+### 16.7 Hooks (type 125)
+
+**Status: layout confirmed on all 354 entries (4,289 hooks); the use for
+attachments is untested.** Placed objects with flag `0x4000000` depend on one.
+All 71 weapon objects have one. The importer does not read it.
+
+No dependencies. The payload is an array of 194-byte records:
+
+```
+0x00  u8         hook ID
+0x01  f32        matrix[16]     row-major, translation in row 3 (as in §14.8)
+0x41  u8         parent bone    index in the visual's type 35 skin; 0xFF = none (model space)
+0x42  char[128]  name           NUL-terminated, then filled with 0xCD
+```
+
+Every matrix is a rotation and a translation. The parent index was checked by
+the bones that hooks usually sit on: it is the expected bone in 402 of 405
+cases.
+
+The meaning of a hook ID depends on the kind of object. On **weapons**:
+
+| ID | Hook |
+| --- | --- |
+| 1, 2 | Right hand, left hand |
+| 3, 4 | Light, laser |
+| 5, 35 | Left hand with a grenade launcher, and its `SYM` form |
+| 6, 7 | Right hand, left hand (`SYM`) |
+| 10, 11, 12 | Clip, reload, eject |
+| 13, 14 | Left hand on a `VFG` (vertical foregrip), and its `SYM` form |
+| 15, 16 | Left hand on an `AFG` (angled foregrip), and its `SYM` form |
+| 25 | Left hand with a bipod |
+| 30 | Dual magazine |
+| 50 | Centre of the visual |
+| 90, 91 | `Hook_ARMiddle`, `Hook_ARFront` |
+| 100 + *n* | `Hook Group n Start` |
+| 200 + *n* | `Hook Group n End` (*n* = 1–6 and 8–13) |
+
+On **vehicles** the same IDs are seats and places to walk to (`DriverSit0`,
+`NPCSit01`, `GoTo01`, `MannedTurret0`), and on other objects they are effect
+points (`SmokeHook`, `DeathFX_Hook`). Use the name rather than the ID.
+
+Example: weapon object `6101C5D6` has the hooks `A7205A92`. Its laser hook is
+at (0.042, 0.716, −0.036), and group 1 runs from (0, 0.287, 0.011) to
+(0, 0.287, 0.058). On weapons, the groups are probably the attachment slots, with the start
+and end of the range a part can slide along. Which group belongs to which slot
+is not known.
 
 ---
 
 ## 17. Names in the archive
 
-The index has no file names. These are the editor strings that exist, and how
-to read them:
+The disc's index has no file names. The title update archives do have them, with
+the full folder path, for the few assets they hold (§5.6). In the disc's
+archives, these are the editor strings that exist, and how to read them:
 
 | Source | Where the string is | Example |
 | --- | --- | --- |
@@ -1928,6 +2171,10 @@ to read them:
 | Type 134 rig | `char[]` after `EditorSectionStartHere\0` and up to 16 non-printing bytes | `36300002` `Ghostlead`, `29310267` `vh-BTR90-GRFS` |
 | Type 134 and 35 bones | name tables (§11.2, §11.3) | `Hips`, `DoorLiftA1` |
 | Type 95 world groups | `WRG1` chunks | `Bta01_Worlds` |
+| Types 52, 61, 64, 122 | sound-event, sound-area and script names; they carry the mission code (§14.10) | `MH01_Amb_Rfx_Town01` |
+| Type 125 hooks | `char[128]` at `+0x42` of each record (§16.7) | `HookLaser` |
+| Type 112 packages | editor file names of the images | `ICO_CorruptedSave.png` |
+| Type 1 root settings | names of the global files (§6.2) | `GameMaterialListKey` |
 | Type 121 config | `BanksIndex\<name>` | `Weapons` |
 | Type 129 columns | column names | `InnerPartsBankID` |
 | Type 38 graphs | texture labels, channel names, MaterialColor labels, Comment text | `Diffuse+Alpha_UV1`, `VehicleColor` |
@@ -1946,7 +2193,7 @@ label.
 
 ### 18.1 A texture: `0933A0A4`
 
-Descriptor payload (37 bytes): `u32 4`, width 128, height 128, 6 mips,
+Descriptor payload (33 bytes): `u32 4`, width 128, height 128, 6 mips,
 format 8 (DXT1), byte `0x0A` = 0, flags 0. One dependency: chunk `0933A0A5`.
 
 Chunk `0933A0A5`: version 2, format 8, mode 4 (zlib), chain total 10,920,
@@ -1968,7 +2215,7 @@ which adds up to the stored chain total of 10,920.
 **Index entry.** Type 25, group entry, value `0x68044BCE`: 13 stored copies
 (§5.4).
 
-**Payload** (35 bytes): `P = 1`, `L = 2`, LOD ranges (0, 100) and (10, 25),
+**Payload** (31 bytes): `P = 1`, `L = 2`, LOD ranges (0, 100) and (10, 25),
 material counts `[6, 6]`.
 
 **Dependencies** (15):
@@ -2040,8 +2287,18 @@ The manifest payload starts `CHNK SERI` with `n_deps` = 13,543, then
 worlds `Bta01_Worlds`, 19 type 4 worlds and 2,213 type 13 objects. Following
 `4 → 7 → 13`, 1,994 objects are listed and 953 have visuals.
 
-A type 7 list with 404 dependencies is 8 + 4 × 404 + 4 = 1,628 bytes. A type
-28 array with 1,400 colours is 2 + 4 × 1,400 + 4 = 5,606 bytes.
+The payload of a type 7 list with 404 dependencies is 8 + 4 × 404 = 1,624
+bytes. A type 28 array with 1,400 colours is 2 + 4 × 1,400 = 5,602 bytes.
+
+The key is in the range `01629244`–`01629251`, so this is a level of the mission
+Silent Talon (§14.10).
+
+### 18.7 A title update entry: `153019AE`
+
+In `tu3.big`: type 80, name `c_COV-MSC-23-030-StreetBarrierBc_RT`, in the
+folder `…/PRO-MSC-StreetBarrier/Modelisation/Collision object`. The disc has an
+entry with the same key. The two hulls have the same points and triangles; only
+the surface numbers of the triangles differ.
 
 ---
 
@@ -2058,15 +2315,18 @@ Fields and types that are located but not decoded, and what depends on them:
 | Type 28 brightness multiplier | Baked colours need scaling by eye |
 | Type 32 tail after `0x0C`; byte `0x0A` = 1 (`F1227A75` holds 4 × 256 × 256 pixels) | None so far; array or cube textures may be misread |
 | Type 25 `(a, b)` LOD floats; first four bytes | LOD switch distances unknown |
-| Type 27 `id`, `a`, `b`, flag bits 0x2 and 0x8, draw records, last 4 bytes | None |
-| Type 115 submesh block contents, 7 buffers with extra data | Handled by the fallback scan |
+| Type 27 `id`, `a`, `b`, flag bits 0x2 and 0x8, draw records, the extra 28 bytes when `a` = 18 | None |
+| Type 115 submesh block contents, 18 buffers with extra data | Handled by the fallback scan |
 | Type 35 / 134 unknown 4-float groups; type 134 middle tables | None |
-| Type 50 header bytes `0x04–0x0F`; trailer's first word | None |
+| Type 50 header bytes `0x04–0x0F`; trailer's first word; the end of 46 version 6 trailers | None |
 | Type 51 versions 5 and 6; longer v1/v4 records | No timeline markers |
 | Type 48 bank payload | Default clip and blend settings unknown |
-| Type 80 surface table; types 84, 78, 79 | No physics materials |
+| How a type 80 surface entry selects a type 83 material; types 84, 78, 79 | No physics materials |
 | Type 4, 6, 135, 61 world chunks | No world lighting or fog |
 | Type 87 links to element IDs above 255 | Some loader links unresolved |
 | Type 129 column types 6, 9, 14, 16, 100 | 15 tables do not parse |
-| Weapon attachment mount offsets; `Default…` enum → element mapping | Gunsmith parts need placing by hand |
-| Types 20, 41, 112, 113, 116, 140, 145 | Terrain, visibility and navigation data not read |
+| Which type 125 hook group is which attachment slot; `Default…` enum → element mapping | Gunsmith parts need placing by hand |
+| Types 20, 41, 116, 128, 140, 145 | Terrain, visibility and navigation data not read |
+| Types 9, 14, 17, 60, 63, 127, 141 | None known |
+| Title update index: entry words `0x16`, `0x1C`, `0x5C` | None |
+| DLC archives (`dlc1.big` … `dlc3.big`): format not checked | DLC cannot be imported |

@@ -6,7 +6,8 @@ It holds the layouts, the evidence and the sample keys. This file does not
 repeat them. It maps each section to the code that implements it, and records
 how the importer turns the data into Blender objects. For the byte-level
 layouts and decoding rules in one place, with worked examples, see
-[YETI_FORMATS.md](YETI_FORMATS.md).
+[YETI_FORMATS.md](YETI_FORMATS.md). For where the game files are, and which
+level is which, see [GAME_DATA.md](GAME_DATA.md).
 
 An earlier version of this file was the first draft of the format notes. Its
 readings of type 126, type 115 positions, type 35/134, type 54 and the group
@@ -22,7 +23,8 @@ bundled Python).
 | --- | --- | --- | --- |
 | §1 | Disc image / `Game/` folder | `yeti/xiso.py` | `GameSource` |
 | §2.1 | `Yeti.big*` pages, LZX | `yeti/big.py`, `yeti/lzx.py`, `native/lzx.c` | `BigPart` |
-| §2.2–2.3 | YBIG stream, index, file and group entries | `yeti/big.py` | `YetiBig.read_split(key)` returns `(deps, payload)` and resolves groups |
+| §2.2–2.3 | YBIG stream, index, file and group entries | `yeti/big.py` | `YetiBig.read_split(key)` returns `(deps, payload)` and resolves groups; the payload is 4 bytes too long (below) |
+| §2.4 | Title update archives (`tu2.big`, `tu3.big`) | — | Not read. `BigPart` rejects them: they have no page table |
 | §3.2 | Textures (32 → 126), formats 4/5/8/10/12/15/39/40 | `yeti/texture.py` | `load`, `to_rgba`, `to_dds` |
 | §3.2 | Shader graphs (38): nodes, links, sub-graphs, editor layout; type 30 material inputs | `yeti/shader.py` | `parse(payload)` returns a `Graph`; `material_inputs(type30_payload)`; `describe(graph)` |
 | §3.2 | Graph → Blender nodes | `importers/shadergraph.py` | `build(node_tree, bsdf, graph, stage_image, inputs)` |
@@ -38,7 +40,22 @@ bundled Python).
 | — | Browser catalogue | `yeti/catalogue.py` | `load_or_build` returns `{"rows", "bone_sets"}`; `load_last` reads the last scan |
 
 The Blender builders are in `grfs_importer/importers/`: `materials.py`,
-`meshes.py`, `animation.py` and `levels.py`.
+`shadergraph.py`, `meshes.py`, `animation.py` and `levels.py`.
+
+**Known difference from the spec: 4 extra bytes.** A record's `size` includes
+the `n_deps` word (ASSET_FORMATS.md §2.3), but `read_split` in `big.py` (and the
+copy of its arithmetic in `catalogue.py`) does not subtract it. Every payload
+therefore ends with 4 bytes that are not part of the asset. Imports are not
+affected, because the parsers do not use those bytes. If you fix `read_split`,
+change these at the same time:
+- `banks.read_table` subtracts 4 to find the rows. Without the extra bytes it
+  fails on all 46 tables that parse today.
+- `mesh.parse_buffers` and its fallback `_scan_vb` expect a 16-byte trailer. The
+  real one is 12 bytes. Without the extra bytes the exact-size check fails for
+  every buffer, and the fallback first tries a start 4 bytes too early, which
+  could be accepted and give a wrong mesh.
+
+If you write a new parser, do not treat the last 4 bytes as data.
 
 ## How the importer maps the data
 
@@ -224,6 +241,10 @@ These checks were run with the add-on's own parsers on a retail
 | Type 80 hulls that parse with triangles | 16,076 / 16,076 |
 | Level `0162924F` | 1,994 listed objects, 953 with visuals, all placed; textured render correct |
 | Pure-Python LZX against the C decoder | 105 compressed pages, no mismatch (`tests/lzx_fallback.py`) |
+| Record size rule (`4 + size`, then align to 8) | 683,539 / 683,539 stored records |
+| Type 27 headers that parse to the last byte | 13,931 / 13,931 |
+| Type 125 hooks (not imported yet) | 354 / 354 entries, 4,289 rigid transforms |
+| Hulls in `tu3.big` read with `parse_hull` | 2 / 2 |
 | Type 25 payload table (pieces × levels, material counts) against the dependencies | 13,324 / 13,324 |
 | Batch material byte vs `x`, by fit of UVs to each base texture | byte 491, `x` 184 (textures without background), tie 237 |
 | `A503599A` vest (batch 0) | textured by `A503599F`; rendered front and back correct |

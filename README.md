@@ -16,6 +16,11 @@ reads the game's `Yeti.big` archives directly. No game data is included.
      which is filled in automatically if it exists.
    - the game's Xbox 360 disc image.
 
+The add-on imports what is on the game disc. It works with an installation that
+has Title Update 3 or DLC, but does not import the assets those add. If you used
+launcher 3.1.3 to 4.1.4, choose `Game`, not `Game-TU3`: newer launchers remove
+the second folder. [docs/GAME_DATA.md](docs/GAME_DATA.md) has the details.
+
 ## Use
 
 Open the 3D viewport sidebar (**N**) and go to the **GRFS** tab.
@@ -44,6 +49,8 @@ Hips, 3 mat)` or `53200238  PRO-GLO-DeskC  (1 mat)`. These come from collision
 names, action sets, loaders and rig names; you can search for them. Clips
 show their animation bank (for example `bank 2229A577`), so you can search for
 a bank's key to list its clips. Levels show their world-group name when the game stores one (only 12 levels do).
+To find a mission or multiplayer map, look up its level keys in
+[docs/GAME_DATA.md](docs/GAME_DATA.md#which-level-is-which).
 Weapon parts show their bank and element and the weapon that loads them, for
 example `3E20BEAC  WeaponsCommon 69:104  part of weapon 43`; search for
 `weapon 43` to list that weapon and the parts only it loads (shared parts say
@@ -102,10 +109,23 @@ left out. Each shader's notes and node list are in a text block
 
 See [docs/ROADMAP.md](docs/ROADMAP.md).
 
-## Formats
+## Documentation
 
-The format reference is `GhostReconFS/docs/ASSET_FORMATS.md`.
-[docs/FORMATS.md](docs/FORMATS.md) maps it to the code. The parsers in
+| Document | What it covers |
+| --- | --- |
+| [docs/GAME_DATA.md](docs/GAME_DATA.md) | Which files the add-on needs and where the launcher puts them; title updates and DLC; missions and maps by level key |
+| [docs/YETI_FORMATS.md](docs/YETI_FORMATS.md) | Byte-level reference for the archives and every asset type, with worked examples |
+| [docs/FORMATS.md](docs/FORMATS.md) | Which module implements each format, and how the data becomes Blender objects |
+| [docs/ROADMAP.md](docs/ROADMAP.md) | What works and what is next |
+
+The evidence behind the formats is in `docs/ASSET_FORMATS.md` of the
+[GRFS-AppleSilicon](https://github.com/Tzeentchnet/GRFS-AppleSilicon)
+repository. Links to it in these documents expect that repository to be cloned
+next to this one, in a folder named `GhostReconFS`.
+
+## Using the parsers without Blender
+
+The parsers in
 `grfs_importer/yeti/` do not need Blender. You can use them from any Python
 with numpy:
 

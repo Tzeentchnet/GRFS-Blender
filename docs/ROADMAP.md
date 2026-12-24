@@ -7,6 +7,8 @@ Recon Future Soldier (Xbox 360). The source can be the recomp launcher's
 
 Format reference: [`GhostReconFS/docs/ASSET_FORMATS.md`](../../GhostReconFS/docs/ASSET_FORMATS.md).
 How the code maps to it: [FORMATS.md](FORMATS.md).
+Byte-level reference: [YETI_FORMATS.md](YETI_FORMATS.md).
+Where the game files are, title updates and DLC: [GAME_DATA.md](GAME_DATA.md).
 
 ## Status
 
@@ -29,6 +31,23 @@ How the code maps to it: [FORMATS.md](FORMATS.md).
 | Headless smoke test, LZX fallback test | done |
 
 ## Next
+
+### Archive
+- Fix the payload length in `YetiBig.read_split`: it returns 4 bytes too many.
+  `banks.read_table` and `mesh.parse_buffers` rely on them and must change in the
+  same commit ([FORMATS.md](FORMATS.md#code-map)).
+- Read `tu2.big` and `tu3.big` (ASSET_FORMATS.md §2.4). The layout is known; it
+  needs a second kind of part without a page table, and entries that override the
+  disc's. The gain is small: three moved objects and one new collision hull.
+- Check whether `dlc1.big`–`dlc3.big` use the same layout. If they do, this
+  brings in the DLC maps and weapons, with their real names. It needs someone
+  who has the DLC installed.
+
+### Weapons
+- Place sights, bipods and other static parts with the weapon's hooks (type
+  125, ASSET_FORMATS.md §3.10). First find out which `Hook Group n` is which
+  attachment slot, for example by comparing the hook positions of rifles with
+  known rails.
 
 ### Materials
 - Decode the type 30 blend mode. Byte 1 bit 0 is "uses alpha"; additive
@@ -60,11 +79,15 @@ How the code maps to it: [FORMATS.md](FORMATS.md).
 - Decide what cameras without a translation (11) are attached to.
 
 ### Levels
+- Show the mission or map in the browser instead of only the key. The table is
+  in [GAME_DATA.md](GAME_DATA.md#which-level-is-which) and can be built from the
+  codes in each level's sound names.
 - Pose objects that have a type 117 skeleton set (flag 0x400000). They are
   characters; today they stand in bind pose.
 - Multi-part visuals place all parts, so destructible props can show their
   intact and destroyed parts together. Identify state parts and hide them.
-- Decode the type 80 surface table (physics materials) and types 84/78/79.
+- Decode the type 80 surface table and types 84/78/79. The physics materials it
+  probably selects are types 82 and 83; the link between them is not known.
 
 ### Polish
 - Run the Windows DLL and the macOS x86_64 slice on real machines.
@@ -85,14 +108,21 @@ grfs_importer/                  the add-on (extension root)
   archive.py                    one open archive per path
   operators.py                  scan, import by key, import selected, world picker
   ui.py                         View3D ▸ N panel ▸ GRFS browser
-  importers/                    bpy builders: materials, meshes, animation, levels
+  importers/                    bpy builders: materials, shadergraph, meshes, animation, levels
   yeti/                         pure-Python parsers (no bpy)
     xiso.py  big.py  lzx.py     containers
     texture.py  material.py  mesh.py  anim.py  level.py  catalogue.py
+    shader.py                   shader graphs (type 38)
+    banks.py                    loaders, data tables, weapons and their parts
     links.py                    names and characters' clips (reverse links)
   native/                       lzx.c, liblzx.dylib (universal), lzx.dll (Windows x64)
 tests/
   blender_smoke.py              headless end-to-end test (needs game data)
   lzx_fallback.py               pure-Python LZX against the native decoder
-docs/FORMATS.md, docs/ROADMAP.md
+dist/                           built add-on zips, one per version
+docs/
+  GAME_DATA.md                  where the game files are; missions and maps by level key
+  YETI_FORMATS.md               byte-level format reference
+  FORMATS.md                    which module implements what; how data maps to Blender
+  ROADMAP.md                    this file
 ```
