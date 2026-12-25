@@ -1,7 +1,7 @@
 schema_version = "1.0.0"
 
 id = "grfs_importer"
-version = "0.4.0"
+version = "0.4.1"
 name = "Ghost Recon Future Soldier Importer"
 tagline = "Import GRFS meshes, textures, rigs, animations and levels"
 maintainer = "GRFS-Blender Contributors"
